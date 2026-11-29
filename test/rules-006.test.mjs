@@ -133,7 +133,9 @@ test('甩牌失败：领出强制最小单张，跟甩无合法组合时提示�
   assert.equal(h.state().trick.plays.length, 1);
 
   h.play(['spade_3', 'heart_A', 'spade_4']);
-  assert.deepEqual(h.state().trick.plays[1].cardIds, ['spade_3', 'spade_4']);
+  const followed = h.state();
+  assert.deepEqual(followed.lastTrick.plays[1].cardIds, ['spade_3', 'spade_4']);
+  assert.equal(followed.trick.plays.length, 0);
   assert.ok(h.hands[3].some(c => c.id === 'heart_A'));
 });
 
@@ -204,5 +206,9 @@ test('跟真杠：任意四张可垫，但四张杂牌不分类为真杠或假�
   assert.ok(g.legalPlays().some(p => ids(...p.cardIds.map(id => g.cardById(id))).join(',') === mixed.slice().sort().join(',')));
   assert.equal(kongDimension(mixed.map(id => g.cardById(id))), null);
   g.play(mixed);
-  assert.equal(g.state().trick.winnerSeat, 0);
+  const settled = g.state();
+  assert.equal(settled.phase, 'trick');
+  assert.equal(settled.lastTrick.winnerSeat, 0);
+  assert.equal(settled.trick.winnerSeat, null);
+  assert.equal(settled.trick.plays.length, 0);
 });

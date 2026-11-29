@@ -281,6 +281,12 @@ test('单进贡：自动进贡 -> 退贡 -> 埋底公开（含校验）', async 
   const trick = await waitNewestGame(users[0].inbox, (d) => d.phase === 'trick');
   assert.equal(trick.data.bottom.length, 6);
   assert.equal(trick.data.bottom.every((c) => c.points === 0), true);
+  const publicIds = trick.data.bottom.map((c) => c.id).slice().sort();
+  for (const user of users) {
+    const view = await waitNewestGame(user.inbox, (d) => d.phase === 'trick' && Array.isArray(d.bottom) && d.bottom.length === 6);
+    assert.equal(view.data.bottom.length, 6);
+    assert.deepEqual(view.data.bottom.map((c) => c.id).slice().sort(), publicIds);
+  }
 });
 
 test('双进贡：两轮进贡退贡后进入埋底', async () => {

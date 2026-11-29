@@ -197,6 +197,7 @@ export async function startNetServer({ port = 8090, staticRoot, heartbeatMs = 30
       }
     }
     let trick = s.trick ? JSON.parse(JSON.stringify(s.trick)) : null;
+    let lastTrick = s.lastTrick ? JSON.parse(JSON.stringify(s.lastTrick)) : null;
     let playHints = null;
     let legalPlays = [];
     let kongPlays = [];
@@ -286,6 +287,7 @@ export async function startNetServer({ port = 8090, staticRoot, heartbeatMs = 30
       buriedBy: s.buriedBy,
       revealOptions,
       trick,
+      lastTrick,
       playHints,
       legalPlays,
       kongPlays,

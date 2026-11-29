@@ -2,7 +2,9 @@
 // This module intentionally does not import or duplicate the rules engine.
 
 export const MIN_CARD_STEP = 44;
+export const MAX_CARD_GAP = 8;
 export const TOAST_MS = 2000;
+export const PLAY_TURN_SECONDS = 15;
 export const SUIT_SYMBOLS = Object.freeze({
   spade: '♠',
   heart: '♥',
@@ -44,8 +46,37 @@ export function handLayout({ count = 0, containerWidth = 0, cardWidth = 0, orien
   }
 
   const perRow = Math.ceil(total / rows);
-  const step = perRow > 1 ? usable / (perRow - 1) : 0;
+  const packedStep = card + MAX_CARD_GAP;
+  const step = perRow > 1 ? Math.min(usable / (perRow - 1), packedStep) : 0;
   return { rows, perRow, step };
+}
+
+export function remainingPlayTurnSeconds(startedAt, now = startedAt, seconds = PLAY_TURN_SECONDS) {
+  if (startedAt == null || !Number.isFinite(Number(startedAt))) return seconds;
+  const elapsed = Math.floor((Number(now) - Number(startedAt)) / 1000);
+  return Math.max(0, seconds - elapsed);
+}
+
+export function playCountdownExpiresAsPromptOnly() {
+  return true;
+}
+
+export function playTurnKey(game) {
+  if (!game || game.phase !== 'trick' || game.currentSeat == null) return '';
+  const plays = Array.isArray(game.trick?.plays) ? game.trick.plays.length : 0;
+  return `${game.roundNo}:${game.currentSeat}:${game.trick?.leaderSeat ?? ''}:${plays}`;
+}
+
+export function bottomAutoOpenKey(game) {
+  const bottom = Array.isArray(game?.bottom) ? game.bottom : [];
+  if (!bottom.length) return '';
+  if (game.phase !== 'trick' && game.phase !== 'round_end') return '';
+  return `${game.roundNo}:${bottom.map((card) => card.id).join(',')}`;
+}
+
+export function shouldAutoOpenBottom(game, alreadyShownKey = '') {
+  const key = bottomAutoOpenKey(game);
+  return Boolean(key) && key !== alreadyShownKey;
 }
 
 export function sameIdSet(a, b) {

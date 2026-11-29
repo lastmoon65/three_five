@@ -104,6 +104,7 @@ export class Game6 {
     this.tributeState = null;
     this.scores = [0, 0];
     this.trick = null;
+    this.lastTrick = null;
     this.currentSeat = null;
     this.revealOrder = null;
     this.revealIdx = 0;
@@ -139,6 +140,7 @@ export class Game6 {
     this.tributeState = null;
     this.scores = [0, 0];
     this.trick = null;
+    this.lastTrick = null;
     this.result = null;
     this.lastGive = null;
     this.autoBury = null;
@@ -630,6 +632,38 @@ export class Game6 {
     return bestPlay ? bestPlay.map((c) => c.id) : null;
   }
 
+  removeCardsFromHand(seat, cardIds) {
+    if (!cardIds || !cardIds.length) return;
+    const drop = new Set(cardIds);
+    this.hands[seat] = this.hands[seat].filter((c) => !drop.has(c.id));
+  }
+
+  snapshotTrick(t) {
+    if (!t) return null;
+    return {
+      leaderSeat: t.leaderSeat,
+      dimension: t.dimension,
+      plays: t.plays.map((p) => ({ seat: p.seat, cardIds: p.cardIds.slice() })),
+      winnerSeat: t.winnerSeat,
+      pointsWon: t.pointsWon || 0,
+    };
+  }
+
+  formatTrick(t) {
+    if (!t) return null;
+    return {
+      leaderSeat: t.leaderSeat,
+      dimension: t.dimension,
+      plays: t.plays.map((p) => ({
+        seat: p.seat,
+        cardIds: p.cardIds.slice(),
+        cards: p.cardIds.map((id) => ({ ...this.cardById(id) })),
+      })),
+      winnerSeat: t.winnerSeat,
+      pointsWon: t.pointsWon || 0,
+    };
+  }
+
   play(cardIds) {
     if (this.phase !== 'trick' || !this.trick) throw new Error('BAD_PHASE');
     if (this.trick.plays.length === N) {
@@ -647,6 +681,7 @@ export class Game6 {
           const forced = this._lowestPowerPlayFrom(ids, true);
           this.trick.dimension = 'single';
           this.trick.plays.push({ seat, cardIds: forced });
+          this.removeCardsFromHand(seat, forced);
           this.advance();
           return;
         }
@@ -659,6 +694,7 @@ export class Game6 {
           const fallback = this._lowestPowerPlayFrom(ids, false);
           if (fallback) {
             this.trick.plays.push({ seat, cardIds: fallback });
+            this.removeCardsFromHand(seat, fallback);
             this.advance();
             return;
           }
@@ -668,6 +704,7 @@ export class Game6 {
       }
     }
     this.trick.plays.push({ seat, cardIds: ids });
+    this.removeCardsFromHand(seat, ids);
     this.advance();
   }
 
@@ -698,6 +735,7 @@ export class Game6 {
     for (const p of plays) this.hands[p.seat] = this.hands[p.seat].filter((c) => !p.cardIds.includes(c.id));
     this.currentSeat = winnerSeat;
     if (this.hands.every((h) => h.length === 0)) {
+      this.lastTrick = this.snapshotTrick(t);
       this.finishRound();
       return;
     }
@@ -706,6 +744,8 @@ export class Game6 {
       for (let i = 0; i < N && this.hands[next].length === 0; i++) next = ccw(next);
       if (this.hands[next].length > 0) this.currentSeat = next;
     }
+    this.lastTrick = this.snapshotTrick(t);
+    this.trick = { leaderSeat: this.currentSeat, dimension: null, plays: [], winnerSeat: null, pointsWon: 0 };
   }
 
   resolveSingle(plays) {
@@ -806,17 +846,8 @@ export class Game6 {
       lastGive: this.lastGive ? { ...this.lastGive } : null,
       scores: this.scores.slice(),
       redealCount: this.redealCount,
-      trick: this.trick ? {
-        leaderSeat: this.trick.leaderSeat,
-        dimension: this.trick.dimension,
-        plays: this.trick.plays.map((p) => ({
-          seat: p.seat,
-          cardIds: p.cardIds.slice(),
-          cards: p.cardIds.map((id) => ({ ...this.cardById(id) })),
-        })),
-        winnerSeat: this.trick.winnerSeat,
-        pointsWon: this.trick.pointsWon || 0,
-      } : null,
+      trick: this.formatTrick(this.trick),
+      lastTrick: this.formatTrick(this.lastTrick),
       result: this.result ? { ...this.result, scores: this.result.scores.slice() } : null,
       revealOrder: this.revealOrder ? this.revealOrder.slice() : null,
       revealIdx: this.revealIdx,

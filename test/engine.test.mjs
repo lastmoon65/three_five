@@ -36,6 +36,15 @@ function startTrickAt(g, leader, handsByIds) {
 
 function stateJson(g) { return JSON.stringify(g.state()); }
 
+function assertTrickSettled(state, winnerSeat, pointsWon) {
+  assert.ok(state.lastTrick, '结算后应保留上一墩 lastTrick');
+  assert.equal(state.lastTrick.winnerSeat, winnerSeat);
+  if (arguments.length >= 3) assert.equal(state.lastTrick.pointsWon, pointsWon);
+  assert.equal(state.trick.winnerSeat, null);
+  assert.equal(state.trick.plays.length, 0);
+}
+
+
 // ---------- 牌具与牌力（§2） ----------
 test('牌组 54 张且无重复', () => {
   const deck = createDeck();
@@ -267,7 +276,7 @@ test('单牌跟牌：有同花色必须跟，无同花色可毙或垫', () => {
   // 座位1 无黑桃、有主牌（常主2）
   g.play(['spade_2']);
   const s = g.state();
-  assert.equal(s.trick.winnerSeat, 1); // 黑桃2 (588) > 红桃K (213) > 黑桃
+  assertTrickSettled(s, 1); // 黑桃2 (588) > 红桃K (213) > 黑桃
 });
 
 test('领出常主（王）：其余玩家须跟主牌，无主牌可垫', () => {
@@ -286,7 +295,7 @@ test('领出常主（王）：其余玩家须跟主牌，无主牌可垫', () =>
   g.play(['heart_2']);
   // 座位1 有主牌（常主 2）
   g.play(['spade_2']);
-  assert.equal(g.state().trick.winnerSeat, 0); // 大王 799 最大
+  assertTrickSettled(g.state(), 0); // 大王 799 最大
 });
 
 test('同牌力先出者为大（副J 598 并列，§2.1/§3.2）', () => {
@@ -301,7 +310,7 @@ test('同牌力先出者为大（副J 598 并列，§2.1/§3.2）', () => {
   g.play(['club_J']); // 座位3 先出副J（598）
   g.play(['diamond_J']); // 座位2 后出副J，同 598
   g.play(['heart_4']); // 座位1 出主牌
-  assert.equal(g.state().trick.winnerSeat, 3); // 先出者为大
+  assertTrickSettled(g.state(), 3); // 先出者为大
 });
 // ---------- 打牌：甩牌维度（§3.2/§3.3） ----------
 test('花色甩：必须是同花色前 N 张', () => {
@@ -327,7 +336,7 @@ test('花色甩：必须是同花色前 N 张', () => {
   g.play(['heart_2', 'heart_K']);
   // 座位1 无黑桃、有常主2 -> 垫
   g.play(['club_10', 'club_9']);
-  assert.equal(g.state().trick.winnerSeat, 2); // 毙牌最大
+  assertTrickSettled(g.state(), 2); // 毙牌最大
 });
 
 test('主牌甩：常主按整体牌力前 N 张', () => {
@@ -353,7 +362,7 @@ test('主牌甩：常主按整体牌力前 N 张', () => {
   g.play(['heart_2', 'heart_K']);
   // 座位1 有主牌（常主2）-> 跟两张主牌
   g.play(['spade_2', 'club_2']);
-  assert.equal(g.state().trick.winnerSeat, 0);
+  assertTrickSettled(g.state(), 0);
 });
 
 // ---------- 打牌：假杠 / 真杠 / 四清（§3.2/§3.3） ----------
@@ -374,7 +383,7 @@ test('假杠领出与响应（副牌优先，真杠可压）', () => {
   g.play(['heart_2', 'heart_K', 'heart_Q', 'diamond_3']);
   // 座位1 有 4444 真杠 -> 压过假杠
   g.play(['spade_4', 'club_4', 'diamond_4', 'heart_4']);
-  assert.equal(g.state().trick.winnerSeat, 1);
+  assertTrickSettled(g.state(), 1);
 });
 
 test('真杠领出：可被更大真杠压，跟杠可选', () => {
@@ -393,7 +402,7 @@ test('真杠领出：可被更大真杠压，跟杠可选', () => {
   g.play(['spade_4', 'club_4', 'diamond_4', 'heart_4']);
   // 座位1 垫 4 张
   g.play(['spade_2', 'club_2', 'diamond_2', 'club_A']);
-  assert.equal(g.state().trick.winnerSeat, 3); // KKKK > 7777
+  assertTrickSettled(g.state(), 3); // KKKK > 7777
 });
 
 test('四清领出：其余家按 TF-20261126-006 新规则补足 4 张，领出者赢', () => {
@@ -436,8 +445,7 @@ test('四清领出：其余家按 TF-20261126-006 新规则补足 4 张，领出
   assert.throws(() => g.play([]), /ILLEGAL_RESPONSE/);
   g.play(plays[0].cardIds);
   const s = g.state();
-  assert.equal(s.trick.winnerSeat, 0);
-  assert.equal(s.trick.pointsWon, 15);
+  assertTrickSettled(s, 0, 15);
   assert.equal(s.scores[0], 15);
 });
 
@@ -453,8 +461,7 @@ test('4444 用于压真杠时只按真杠处理，不触发四清（§3.3）', (
   g.play(['spade_4', 'club_4', 'diamond_4', 'heart_4']); // 4444 点数 4 < 7
   g.play(['spade_2', 'club_2', 'diamond_2', 'club_A']);
   g.play(['heart_3', 'spade_3', 'club_3', 'diamond_3']);
-  assert.equal(g.state().trick.winnerSeat, 0);
-  assert.equal(g.state().trick.pointsWon, 0);
+  assertTrickSettled(g.state(), 0, 0);
 });
 
 // ---------- 结算与轮庄（§8） ----------
@@ -576,4 +583,53 @@ test('亮牌必须出自本人手牌（联网防作弊）', () => {
   setHand(g, 0, ['spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_5', 'spade_4', 'spade_3', 'club_A', 'club_K']);
   setHand(g, 1, ['heart_5', 'spade_5', 'club_5', 'heart_A', 'heart_K', 'heart_Q', 'heart_10', 'heart_9', 'heart_8', 'heart_7', 'heart_6', 'heart_4']);
   assert.throws(() => g.reveal(['heart_5', 'spade_5', 'club_5']), /CARD_NOT_IN_HAND/);
+});
+
+test('出牌成功后该座手牌立即减少，不必等本墩结束', () => {
+  const g = craft();
+  startTrickAt(g, 0, [
+    ['spade_3', 'spade_4', 'spade_5', 'spade_6', 'spade_7', 'spade_8', 'spade_9', 'spade_10', 'spade_K', 'spade_A', 'club_3', 'club_4'],
+    ['heart_3', 'heart_4', 'heart_5', 'heart_6', 'heart_7', 'heart_8', 'heart_9', 'heart_10', 'heart_Q', 'club_5', 'club_6', 'club_7'],
+    ['diamond_3', 'diamond_4', 'diamond_5', 'diamond_6', 'diamond_7', 'diamond_8', 'diamond_9', 'diamond_J', 'club_8', 'club_9', 'club_J', 'club_Q'],
+    ['club_A', 'club_K', 'club_10', 'diamond_A', 'diamond_K', 'diamond_10', 'diamond_Q', 'heart_A', 'heart_K', 'spade_Q', 'joker_small', 'joker_big'],
+  ]);
+  const lead = ['spade_3'];
+  g.play(lead);
+  const s = g.state();
+  assert.equal(s.phase, 'trick');
+  assert.equal(s.trick.plays.length, 1);
+  assert.equal(s.trick.winnerSeat, null);
+  assert.equal(s.handCounts[0], 11);
+  assert.equal(s.hands[0].some(c => c.id === 'spade_3'), false);
+  assert.equal(s.hands[0].length, 11);
+  assert.equal(s.handCounts[3], 12);
+});
+
+test('一墩结算后立即清空桌面，下一墩可从空墩领出，得分与胜者仍保留', () => {
+  const g = craft();
+  startTrickAt(g, 0, [
+    ['spade_3', 'heart_A', 'spade_4', 'spade_5', 'spade_6', 'spade_7', 'spade_8', 'spade_9', 'spade_10', 'spade_K', 'spade_A', 'club_3'],
+    ['spade_2', 'club_2', 'diamond_2', 'club_A', 'diamond_8', 'diamond_4', 'club_9', 'club_8', 'club_7', 'club_6', 'club_4', 'club_3'],
+    ['heart_2', 'heart_K', 'heart_Q', 'heart_10', 'heart_9', 'heart_8', 'heart_7', 'heart_6', 'heart_5', 'heart_4', 'heart_3', 'diamond_3'],
+    ['spade_4', 'heart_3', 'club_A', 'club_K', 'club_10', 'club_9', 'club_8', 'club_7', 'club_6', 'club_5', 'club_4', 'diamond_A'],
+  ]);
+  g.play(['spade_3']);
+  g.play(['spade_4']);
+  g.play(['heart_K']);
+  g.play(['spade_2']);
+  const s = g.state();
+  assert.equal(s.phase, 'trick');
+  assertTrickSettled(s, 1, 10);
+  assert.equal(s.trick.dimension, null);
+  assert.equal(s.currentSeat, 1);
+  assert.equal(s.lastTrick.plays.length, 4);
+  const next = g.legalPlays();
+  assert.ok(next.length > 0, '下一墩应可立即领出');
+  const first = next[0].cardIds;
+  g.play(first);
+  const after = g.state();
+  assert.equal(after.trick.plays.length, 1);
+  assert.equal(after.trick.winnerSeat, null);
+  assert.deepEqual(after.trick.plays[0].cardIds, first);
+  assert.equal(after.hands[1].some(c => first.includes(c.id)), false);
 });

@@ -4,6 +4,11 @@ import {
   dimensionLabel,
   handLayout,
   hasAutoBurySnapshot,
+  bottomAutoOpenKey,
+  playCountdownExpiresAsPromptOnly,
+  playTurnKey,
+  remainingPlayTurnSeconds,
+  shouldAutoOpenBottom,
   isConstCard,
   isGamePaused,
   isHandCardClickable,
@@ -51,6 +56,10 @@ const state = {
   lastRevealKey: '',
   lastGiveKey: '',
   trickRects: null,
+  lastBottomOpenKey: '',
+  playTurnKey: '',
+  playTurnStartedAt: 0,
+  playTurnTimer: null,
   toastTimer: null,
   resizeTimer: null,
   skipAnimationOnce: false,
@@ -170,6 +179,11 @@ function resetGameState() {
   state.lastGiveKey = '';
   state.trickRects = null;
   state.submittedRects = null;
+  state.lastBottomOpenKey = '';
+  state.playTurnKey = '';
+  state.playTurnStartedAt = 0;
+  clearInterval(state.playTurnTimer);
+  state.playTurnTimer = null;
 }
 
 function showRoom() {
@@ -528,6 +542,7 @@ function renderGame(previous, game = state.game) {
   $('idle-progress').style.width = clamp(0, iScore, 100) + '%';
   $('tier-chip').textContent = tierText(iScore);
 
+  syncPlayTurnCountdown(game);
   renderGameSeats(game);
   renderTrick(game);
   renderHand(game);
@@ -581,12 +596,15 @@ function renderGameSeats(game) {
     const isSelf = slot.index === me;
     const isDealer = slot.index === game.dealerIndex;
     const team = slot.index % 2 === me % 2 ? '队友' : '对手';
-    const thinking = actor === slot.index && WAITING_PHASE.has(game.phase) ? (seat.connected ? '行动中' : '离线') : '';
+    const isActor = actor === slot.index && WAITING_PHASE.has(game.phase);
+    const remain = isActor && game.phase === 'trick' ? remainingPlayTurnSeconds(state.playTurnStartedAt) : null;
+    const thinking = isActor ? (seat.connected ? (remain != null ? '请出牌' : '行动中') : '离线') : '';
     if (isSelf) element.dataset.self = '1';
     const seatTitle = isSelf ? '我' : seatName(seat);
+    const countdownHtml = remain != null ? ` · <span class="turn-countdown" data-countdown="1">${remain}s</span>` : '';
     const seatMeta = isSelf
-      ? seatTeamLabel(slot.index, game.dealerIndex)
-      : `${team} · <span class="count">${number(game.handCounts?.[slot.index])}</span> 张${thinking ? ' · ' + thinking : ''}${seat.connected ? '' : ' · 离线'}`;
+      ? `${seatTeamLabel(slot.index, game.dealerIndex)}${thinking ? ' · ' + thinking : ''}${countdownHtml}`
+      : `${team} · <span class="count">${number(game.handCounts?.[slot.index])}</span> 张${thinking ? ' · ' + thinking : ''}${countdownHtml}${seat.connected ? '' : ' · 离线'}`;
     element.innerHTML = `
       <span class="avatar ${avatarClass(slot.index)}">${esc(avatarText(seat.nickname || seat.userId))}${isDealer ? '<i class="dealer-tag">庄</i>' : ''}</span>
       <span class="bank-fan" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -894,7 +912,13 @@ function renderBottom(game) {
   toggle.hidden = !hasBottom;
   toggle.textContent = hasAutoBurySnapshot(game) ? '底牌 · 自动扣底' : `底牌 ${bottom.length || 6}`;
   const drawer = $('bottom-drawer');
-  if (!hasBottom) drawer.hidden = true;
+  if (!hasBottom) {
+    drawer.hidden = true;
+    state.lastBottomOpenKey = '';
+  } else if (shouldAutoOpenBottom(game, state.lastBottomOpenKey)) {
+    drawer.hidden = false;
+    state.lastBottomOpenKey = bottomAutoOpenKey(game);
+  }
   $('bottom-cards').innerHTML = '';
   for (const card of bottom) $('bottom-cards').appendChild(miniCard(card, { revealedIds: revealedIds(game) }));
 }
@@ -950,6 +974,10 @@ function renderTableNote(game) {
   const note = $('table-note');
   let text = '';
   if (game.phase === 'trick' && game.trick?.dimension) text = `${nickAt(game.trick.leaderSeat)} · ${dimensionLabel(game.trick.dimension)}`;
+  else if (game.phase === 'trick' && game.lastTrick?.winnerSeat != null) {
+    const pts = number(game.lastTrick.pointsWon);
+    text = `上一墩 ${nickAt(game.lastTrick.winnerSeat)} 赢得${pts ? ' · +' + pts : ''}`;
+  }
   else if (game.phase === 'reveal' && game.effectiveReveal) text = `${nickAt(game.effectiveReveal.seat)} 已亮${game.effectiveReveal.level === 'wu' ? '五反' : '三反'}`;
   else if (game.phase === 'tribute') text = game.tributeState?.step === 'give' ? '进贡中' : '请选择退贡牌';
   else if (game.phase === 'bury') text = '庄家整理底牌';
@@ -970,8 +998,10 @@ function gameStatus(game) {
   if (game.phase === 'bury') return isBuryTurn(game) ? '请选择 6 张扣底' : '等待庄家扣底';
   if (game.phase === 'trick') {
     if (game.trick?.winnerSeat != null) return `${nickAt(game.trick.winnerSeat)} 赢下本墩${game.trick.pointsWon ? ' · +' + game.trick.pointsWon : ''}`;
-    if (isPlayTurn(game)) return '轮到你出牌';
-    return `等待 ${nickAt(game.currentSeat)} 出牌`;
+    const remain = remainingPlayTurnSeconds(state.playTurnStartedAt);
+    const clock = ` · ${remain}s`;
+    if (isPlayTurn(game)) return '轮到你出牌' + clock;
+    return `等待 ${nickAt(game.currentSeat)} 出牌` + clock;
   }
   if (game.message) return game.message;
   return '牌桌同步中';
@@ -1024,6 +1054,32 @@ function renderSettle(game) {
   updateMenu();
 }
 
+function syncPlayTurnCountdown(game) {
+  const key = playTurnKey(game);
+  if (key !== state.playTurnKey) {
+    state.playTurnKey = key;
+    state.playTurnStartedAt = key ? Date.now() : 0;
+    clearInterval(state.playTurnTimer);
+    state.playTurnTimer = null;
+    if (key) {
+      state.playTurnTimer = setInterval(() => {
+        if (!state.game || playTurnKey(state.game) !== state.playTurnKey) return;
+        const remain = remainingPlayTurnSeconds(state.playTurnStartedAt);
+        const message = $('game-message');
+        if (message && !/离线|重连/.test(message.textContent || '')) {
+          const base = isPlayTurn(state.game)
+            ? '轮到你出牌'
+            : `等待 ${nickAt(state.game.currentSeat)} 出牌`;
+          message.textContent = base + ' · ' + remain + 's';
+        }
+        document.querySelectorAll('[data-countdown]').forEach((el) => { el.textContent = remain + 's'; });
+        // Prompt-only: reaching 0 must not auto-play, lock input, or change legalPlays.
+        if (remain <= 0 && playCountdownExpiresAsPromptOnly()) return;
+      }, 250);
+    }
+  }
+}
+
 function captureTrickRects() {
   const result = {};
   document.querySelectorAll('#trick-zone .trick-slot').forEach((slot) => {
@@ -1042,7 +1098,11 @@ function runGameAnimations(previous, game) {
   if (previous.roundNo !== game.roundNo) return;
 
   const oldTrick = previous.trick;
-  if (oldTrick?.winnerSeat != null && oldTrick.plays?.length === 4 && state.trickRects) {
+  const settled = game.lastTrick;
+  const settledKey = (trick) => trick ? `${trick.leaderSeat}:${trick.winnerSeat}:${(trick.plays || []).map((play) => play.seat + ':' + (play.cardIds || []).join(',')).join('|')}` : '';
+  if (settled?.plays?.length === 4 && settled.winnerSeat != null && settledKey(settled) !== settledKey(previous.lastTrick) && state.trickRects) {
+    animateCollection(settled, state.trickRects, game);
+  } else if (oldTrick?.winnerSeat != null && oldTrick.plays?.length === 4 && state.trickRects) {
     animateCollection(oldTrick, state.trickRects, game);
   }
 
@@ -1089,7 +1149,7 @@ function runGameAnimations(previous, game) {
         $('dealer-score').parentElement.classList.remove('bump');
         $('idle-score').parentElement.classList.remove('bump');
       }, 650);
-      const winnerSeat = game.trick?.winnerSeat ?? previous.trick?.winnerSeat;
+      const winnerSeat = game.trick?.winnerSeat ?? game.lastTrick?.winnerSeat ?? previous.trick?.winnerSeat ?? previous.lastTrick?.winnerSeat;
       const anchor = winnerSeat != null ? document.getElementById('seat-' + winnerSeat) : $('game-felt');
       if (anchor) flyScore('+' + delta, anchor.getBoundingClientRect());
     }, 520);

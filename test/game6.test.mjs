@@ -330,11 +330,15 @@ test('真杠点数序 2 最小；单牌 2 仍为大常主', () => {
   g.play(twos);
   assert.equal(g.trick.dimension, 'true_kong');
   g.play(threes);
-  // 其余四家垫任意 4 张
-  while (g.trick.plays.length < 6 && g.phase === 'trick' && g.trick.winnerSeat == null) {
+  // 其余四家垫任意 4 张。结算后当前墩会被清空并换新对象，必须在本墩结束后停下。
+  const pendingKong = g.trick;
+  while (g.trick === pendingKong && g.trick.plays.length < 6 && g.phase === 'trick') {
     g.play(g.legalPlays()[0].cardIds);
   }
-  assert.equal(g.trick.winnerSeat, 5, '3333 应压过 2222');
+  assert.equal(g.lastTrick.winnerSeat, 5, '3333 应压过 2222');
+  assert.equal(g.trick.winnerSeat, null);
+  assert.equal(g.trick.plays.length, 0);
+  assert.equal(g.phase, 'trick');
 });
 
 test('四清必须是四个花色的 4；未凑齐四门按真杠；跟牌固定 4 张且先垫高分', () => {
@@ -527,4 +531,49 @@ test('连庄满 3 副由逆时针最近队友接任；换庄由逆时针下家�
   g2.hands = [[], [], [], [], [], []];
   g2.finishRound();
   assert.equal(g2.result.tribute, 'triple');
+});
+
+test('六人出牌成功后该座手牌立即减少，不必等本墩结束', () => {
+  const g = craft(31);
+  setDealer(g, 0);
+  skipToTrick(g);
+  setHand(g, 0, ['club_3_0'].concat(['spade_6_0', 'spade_7_0', 'spade_8_0', 'heart_6_0', 'heart_7_0', 'heart_8_0', 'diamond_6_0', 'diamond_7_0', 'diamond_8_0', 'club_6_0', 'club_7_0', 'club_8_0', 'club_9_0', 'spade_9_0', 'heart_9_0', 'diamond_9_0']));
+  for (const s of [1, 2, 3, 4, 5]) fillHand(g, s, ['club_A_0'], 16);
+  g.startTrick(0);
+  const before = g.hands[0].length;
+  g.play(['club_3_0']);
+  assert.equal(g.hands[0].length, before - 1);
+  assert.equal(g.hands[0].some((c) => c.id === 'club_3_0'), false);
+  assert.equal(g.state().handCounts[0], before - 1);
+  assert.equal(g.trick.plays.length, 1);
+  assert.equal(g.trick.winnerSeat, null);
+});
+
+test('六人一墩结算后立即清空桌面，下一墩可从空墩领出', () => {
+  const g = craft(32);
+  setDealer(g, 0);
+  skipToTrick(g);
+  setHand(g, 0, ['club_3_0', 'club_4_0', 'club_5_0', 'club_6_0', 'club_7_0', 'club_8_0', 'club_9_0', 'spade_6_0', 'spade_7_0', 'heart_6_0', 'heart_7_0', 'diamond_6_0', 'diamond_7_0', 'spade_8_0', 'heart_8_0', 'diamond_8_0', 'diamond_9_0']);
+  for (const s of [1, 2, 3, 4, 5]) {
+    const base = ['club_A_0', 'club_K_0', 'club_Q_0', 'club_J_0'];
+    fillHand(g, s, base, 16);
+  }
+  g.startTrick(0);
+  g.play(['club_3_0']);
+  const pending = g.trick;
+  while (g.trick === pending && g.trick.plays.length < 6 && g.phase === 'trick') {
+    g.play(g.legalPlays()[0].cardIds);
+  }
+  const s = g.state();
+  assert.equal(s.phase, 'trick');
+  assert.ok(s.lastTrick);
+  assert.equal(s.lastTrick.plays.length, 6);
+  assert.equal(s.trick.plays.length, 0);
+  assert.equal(s.trick.winnerSeat, null);
+  const next = g.legalPlays();
+  assert.ok(next.length > 0, '下一墩应可立即领出');
+  const lead = next[0].cardIds;
+  g.play(lead);
+  assert.equal(g.trick.plays.length, 1);
+  assert.deepEqual(g.trick.plays[0].cardIds, lead);
 });

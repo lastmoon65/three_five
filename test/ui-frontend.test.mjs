@@ -3,10 +3,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   MIN_CARD_STEP,
+  MAX_CARD_GAP,
   autoFourClearPlay,
+  bottomAutoOpenKey,
   cardLabel,
   handLayout,
   hasAutoBurySnapshot,
+  playCountdownExpiresAsPromptOnly,
+  PLAY_TURN_SECONDS,
+  playTurnKey,
+  remainingPlayTurnSeconds,
+  shouldAutoOpenBottom,
   isGamePaused,
   isHandCardClickable,
   isHandCardDimmed,
@@ -256,4 +263,62 @@ test('前端错误处理把埋底分牌错误码交给中文 toast，AUTH_FAIL �
   assert.match(app, /isHandCardClickable\(card, game\)/);
   assert.match(app, /isHandCardDimmed\(card, game\)/);
   assert.match(app, /isGamePaused\(game\)/);
+});
+
+test('handLayout：少牌时按牌宽加小间隙收拢，不拉满整行', () => {
+  const cardWidth = 80;
+  const containerWidth = 640;
+  const layout = handLayout({ count: 3, containerWidth, cardWidth, orientation: 'landscape' });
+  assert.equal(layout.rows, 1);
+  assert.equal(layout.perRow, 3);
+  assert.equal(layout.step, cardWidth + MAX_CARD_GAP);
+  assert.ok(layout.step < (containerWidth - cardWidth) / 2);
+  const portrait = handLayout({ count: 4, containerWidth: 390, cardWidth: 72, orientation: 'portrait' });
+  assert.equal(portrait.rows, 1);
+  assert.equal(portrait.step, 72 + MAX_CARD_GAP);
+  const startX = (containerWidth - (cardWidth + layout.step * (layout.perRow - 1))) / 2;
+  assert.ok(startX > 0);
+});
+
+test('行牌倒计时固定 15 秒且到期只作提示', () => {
+  assert.equal(PLAY_TURN_SECONDS, 15);
+  assert.equal(playCountdownExpiresAsPromptOnly(), true);
+  const startedAt = 1_000_000;
+  assert.equal(remainingPlayTurnSeconds(startedAt, startedAt), 15);
+  assert.equal(remainingPlayTurnSeconds(startedAt, startedAt + 14_000), 1);
+  assert.equal(remainingPlayTurnSeconds(startedAt, startedAt + 15_000), 0);
+  assert.equal(remainingPlayTurnSeconds(startedAt, startedAt + 40_000), 0);
+  const midTrick = { phase: 'trick', roundNo: 2, currentSeat: 1, trick: { leaderSeat: 0, plays: [{ seat: 0 }] } };
+  const nextTurn = { ...midTrick, currentSeat: 3, trick: { leaderSeat: 0, plays: [{ seat: 0 }, { seat: 3 }] } };
+  assert.equal(playTurnKey(midTrick), '2:1:0:1');
+  assert.notEqual(playTurnKey(nextTurn), playTurnKey(midTrick));
+  assert.equal(playTurnKey({ phase: 'bury', currentSeat: 0 }), '');
+  const app = readFileSync(new URL('../public-net/app.js', import.meta.url), 'utf8');
+  assert.match(app, /syncPlayTurnCountdown/);
+  assert.match(app, /playCountdownExpiresAsPromptOnly/);
+  assert.match(app, /remainingPlayTurnSeconds/);
+  assert.doesNotMatch(app, /setInterval\([\s\S]{0,800}(send\([^)]*play|type:\s*'play')/);
+});
+
+test('埋底完成后底牌对所有人自动展示，之后仍可再打开', () => {
+  const bottom = [
+    { id: 'spade_3' }, { id: 'club_3' }, { id: 'diamond_3' },
+    { id: 'spade_4' }, { id: 'club_4' }, { id: 'diamond_4' },
+  ];
+  const afterBury = { phase: 'trick', roundNo: 1, bottom };
+  const key = bottomAutoOpenKey(afterBury);
+  assert.ok(key);
+  assert.equal(shouldAutoOpenBottom(afterBury, ''), true);
+  assert.equal(shouldAutoOpenBottom(afterBury, key), false);
+  assert.equal(shouldAutoOpenBottom({ phase: 'bury', roundNo: 1, bottom: [] }, ''), false);
+  const viewerA = { ...afterBury, me: 1 };
+  const viewerB = { ...afterBury, me: 2, dealerIndex: 0 };
+  assert.equal(bottomAutoOpenKey(viewerA), bottomAutoOpenKey(viewerB));
+  assert.equal(shouldAutoOpenBottom(viewerA, ''), true);
+  assert.equal(shouldAutoOpenBottom(viewerB, ''), true);
+  const app = readFileSync(new URL('../public-net/app.js', import.meta.url), 'utf8');
+  assert.match(app, /shouldAutoOpenBottom\(game, state\.lastBottomOpenKey\)/);
+  assert.match(app, /drawer\.hidden = false/);
+  assert.match(app, /btn-bottom-toggle/);
+  assert.match(app, /btn-bottom-close/);
 });
