@@ -51,7 +51,7 @@ export function handLayout({ count = 0, containerWidth = 0, cardWidth = 0, orien
   return { rows, perRow, step };
 }
 
-export function remainingPlayTurnSeconds(startedAt, now = startedAt, seconds = PLAY_TURN_SECONDS) {
+export function remainingPlayTurnSeconds(startedAt, now = Date.now(), seconds = PLAY_TURN_SECONDS) {
   if (startedAt == null || !Number.isFinite(Number(startedAt))) return seconds;
   const elapsed = Math.floor((Number(now) - Number(startedAt)) / 1000);
   return Math.max(0, seconds - elapsed);

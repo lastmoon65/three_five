@@ -300,6 +300,24 @@ test('行牌倒计时固定 15 秒且到期只作提示', () => {
   assert.doesNotMatch(app, /setInterval\([\s\S]{0,800}(send\([^)]*play|type:\s*'play')/);
 });
 
+test('只传 startedAt 时按当前时间递减，不得把 now 默认成 startedAt', () => {
+  const realNow = Date.now;
+  const frozen = 2_000_000;
+  Date.now = () => frozen;
+  try {
+    assert.equal(remainingPlayTurnSeconds(frozen), 15);
+    assert.equal(remainingPlayTurnSeconds(frozen - 8_000), 7);
+    assert.equal(remainingPlayTurnSeconds(frozen - 14_000), 1);
+    assert.equal(remainingPlayTurnSeconds(frozen - 15_000), 0);
+    assert.equal(remainingPlayTurnSeconds(frozen - 40_000), 0);
+  } finally {
+    Date.now = realNow;
+  }
+  const app = readFileSync(new URL('../public-net/app.js', import.meta.url), 'utf8');
+  const oneArgCalls = app.match(/remainingPlayTurnSeconds\(state\.playTurnStartedAt\)/g) || [];
+  assert.equal(oneArgCalls.length, 3);
+});
+
 test('埋底完成后底牌对所有人自动展示，之后仍可再打开', () => {
   const bottom = [
     { id: 'spade_3' }, { id: 'club_3' }, { id: 'diamond_3' },
