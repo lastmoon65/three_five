@@ -407,6 +407,14 @@ function renderActionBar() {
       hint.textContent = `${seatName(cur)}（闲家方）退贡：点一张主牌即退（无主牌可退任意牌）`;
     }
   } else if (p === 'bury') {
+    for (const opt of engine.legalReveals(cur)) {
+      btns.appendChild(makeBtn(opt.level === 'wu' ? '补五番' : '补三番', () => act(() => engine.buryReveal(opt.cardIds))));
+    }
+    if (engine.awaitAutoBury) {
+      hint.textContent = '选择补亮或直接自动埋底';
+      btns.appendChild(makeBtn('不补亮', () => act(() => engine.finishAutoBury())));
+      return;
+    }
     hint.textContent = `庄家 ${seatName(cur)} 从 18 张中选 6 张扣底（已选 ${selected.length}/6，点选无分牌，满 6 张自动扣）`;
     if (selected.length > 0) btns.appendChild(makeBtn('清空选择', () => { selected = []; renderHand(); renderActionBar(); }));
   } else if (p === 'trick') {

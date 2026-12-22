@@ -4,7 +4,8 @@
 const RANKS = ['3','4','5','6','7','8','9','10','J','Q','K','A','2'];
 const SUITS = ['spade','heart','club','diamond'];
 const POINT_MAP = { '5':5, '10':10, 'K':10 };
-export const RANK_VALUE = { '3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'10':10,'J':11,'Q':12,'K':13,'A':14,'2':15 };
+const RANK_VALUE = { '3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'10':10,'J':11,'Q':12,'K':13,'A':14,'2':15 };
+export const TRUE_KONG_RANK_VALUE = { ...RANK_VALUE, '2': 2 };
 const HEART_MAIN_POWER = { A:214,K:213,Q:212,'10':210,'9':209,'8':208,'7':207,'6':206,'5':205,'4':204,'3':203 };
 const SUB_POWER = { A:114,K:113,Q:112,'10':110,'9':109,'8':108,'7':107,'6':106,'5':105,'4':104,'3':103 };
 
@@ -44,16 +45,120 @@ export function isChangZhu(c) {
 // 主牌 = 常主 + 红桃（含亮出的三五反）
 export function isMain(c) { return isChangZhu(c) || c.suit === 'heart'; }
 
-// 按花色走的牌：红桃主花色（非常主）与各花色副牌（非常主）；常主返回 null
+// 牌面花色辅助函数。对局跟牌使用 follow / suitOf，所有主牌统一归类。
 export function followSuit(c) {
   if (isChangZhu(c)) return null;
   if (c.suit === 'heart') return 'heart';
   return c.suit;
 }
 
+function isFakeKong(cards) {
+  if (cards.length !== 4) return false;
+  const rest = cards.filter(c => c.id !== 'spade_Q');
+  return rest.length === 3 && sameRank(rest);
+}
+
 export function sameRank(cards) { return cards.length > 0 && cards.every(c => c.rank === cards[0].rank); }
 
 export function newGame(names, rng) { return new Game(names, rng); }
+
+// V8 §3. 红桃与常主、亮番同为一门。副牌只比较对应花色。
+const category=(g,c)=>isMain(c)||g.isRevealed(c)?'main':c.suit;
+export function checkThrow(g,cards){
+ const suit=category(g,cards[0]);
+ if(cards.some(c=>category(g,c)!==suit))return {ok:false,reason:'BAD_LEAD'};
+ const floor=Math.min(...cards.map(c=>g.powerOf(c)));
+ const higher=c=>category(g,c)===suit && g.powerOf(c)>floor;
+ if(g.hands[g.currentSeat].some(c=>!cards.includes(c)&&higher(c)))return {ok:false,reason:'THROW_NOT_TOP'};
+ if(g.hands.some((hand,seat)=>seat!==g.currentSeat && hand.some(higher)))return {ok:false,reason:'THROW_NOT_BIGGEST'};
+ return {ok:true,dimension:'throw'};
+}
+
+// 分界处同力的实体牌都可选。所有提示都经过与最终出牌相同的验证。
+export function leadChoices(g,out){
+ const groups=new Map();
+ for(const c of g.hands[g.currentSeat]){
+   const key=category(g,c);
+   if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(c);
+ }
+ for(const group of groups.values()){
+   group.sort((a,b)=>g.powerOf(b)-g.powerOf(a));
+   for(let size=2;size<=group.length;size++){
+     const floor=g.powerOf(group[size-1]);
+     const must=group.filter(c=>g.powerOf(c)>floor);
+     const tied=group.filter(c=>g.powerOf(c)===floor);
+     for(const tail of combosOf(tied,size-must.length)){
+       out.push({cardIds:must.concat(tail).map(c=>c.id)});
+     }
+   }
+ }
+ const choices=[];
+ for(const {cardIds} of dedupe(out)){
+   const r=g.leadLegal(cardIds);
+   if(r.ok)choices.push({cardIds,dimension:r.dimension});
+ }
+ return choices;
+}
+
+// 四人和六人共用亮牌时序。currentSeat 仅为旧客户端提供未提交席位的提示。
+export function resetReveals(g) {
+  g.reveals=[];
+  g.revealDone=g.players.map(()=>false);
+  g.rebellion=false;
+  g.rebellionLevel=0;
+  g.tributeOutcome='';
+  g.extraDone=false;
+}
+export function revealChoices(g,seat){
+  if(g.phase==='reveal'){
+    if(g.revealDone[seat])return [];
+  }else if(g.phase!=='bury'||seat!==g.dealerIndex||g.extraDone)return [];
+  const out=[];
+  for(const [rank,level] of [['5','wu'],['3','san']]){
+    const cards=g.hands[seat].filter(c=>c.rank===rank && !g.tributed.has(c.id) && !g.reveals.some(r=>r.cardIds.includes(c.id)));
+    if(cards.length>=3)out.push({level,cardIds:cards.slice(0,3).map(c=>c.id)});
+  }
+  return out;
+}
+function recordReveal(g,seat,ids,extra){
+ if(!Array.isArray(ids)||ids.length!==3||new Set(ids).size!==3)throw new Error('REVEAL_NEED_3');
+ if(ids.some(id=>!g.handIds(seat).includes(id)))throw new Error('CARD_NOT_IN_HAND');
+ const cards=ids.map(id=>g.cardById(id));
+ if(!sameRank(cards))throw new Error('REVEAL_SAME_RANK');
+ const level=cards[0].rank==='5'?'wu':cards[0].rank==='3'?'san':null;
+ if(!level)throw new Error('REVEAL_RANK_35');
+ if(g.hasTributed(cards))throw new Error('REVEAL_TRIBUTED');
+ if(ids.some(id=>g.reveals.some(r=>r.cardIds.includes(id))))throw new Error('REVEAL_ALREADY_USED');
+ const record={seat,level,cardIds:ids.slice(),extra};
+ for(const c of cards)g.revealed.set(c.id,level==='san'?996:c.suit==='diamond'?1000:998);
+ g.reveals.push(record);
+ g.effectiveReveal=record;
+}
+export function submitReveal(g,seat,ids){
+ if(g.phase!=='reveal')throw new Error('BAD_PHASE');
+ if(!Number.isInteger(seat)||!g.players[seat])throw new Error('BAD_SEAT');
+ if(g.revealDone[seat])throw new Error('REVEAL_ALREADY_DONE');
+ if(ids!=null)recordReveal(g,seat,ids,false);
+ g.revealDone[seat]=true;
+ g.revealIdx++;
+ const next=g.revealOrder.find(s=>!g.revealDone[s]);
+ if(next!=null){g.currentSeat=next;return;}
+ g.rebellionLevel=g.reveals.filter(r=>r.seat%2!==g.dealerIndex%2).length;
+ g.rebellion=g.rebellionLevel>0;
+ const plan=g.tributePlan;
+ const exempt=g.rebellionLevel>=(plan==='triple'?2:1);
+ if(exempt)g.tributePlan='none';
+ const text={single:'单贡',double:'双贡',triple:'三贡',none:'无贡'};
+ g.tributeOutcome=plan==='none'?(g.rebellion?'造反成功 · 本副无贡':'本副无贡'):exempt?'造反成功 · 免'+text[plan]:g.rebellion?'一人造反 · 仍需三贡':'未造反 · '+text[plan];
+ if(g.tributePlan==='none')g.enterBury();else g.enterTribute();
+}
+export function supplement(g,ids){
+ if(g.phase!=='bury')throw new Error('BAD_PHASE');
+ if(g.extraDone)throw new Error('REVEAL_AFTER_OTHERS');
+ recordReveal(g,g.dealerIndex,ids,true);
+ g.extraDone=true;
+}
 
 export class Game {
   constructor(names, rng) {
@@ -69,6 +174,7 @@ export class Game {
     this.bottom = null;
     this.buriedBy = null;
     this.revealed = new Map();
+    this.tributed = new Set();
     this.effectiveReveal = null;
     this.tributePlan = 'none';
     this.tributeState = null;
@@ -76,13 +182,12 @@ export class Game {
     this.trick = null;
     this.currentSeat = null;
     this.revealOrder = null;
-    this.revealDone = null;
-    this.revealCards = new Map();
     this.revealIdx = 0;
+    resetReveals(this);
     this.result = null;
     this.rebellion = false;
+    this.awaitAutoBury=false;
     this.lastGive = null;
-    this.tributed = new Set();
     this.autoBury = null;
   }
 
@@ -94,6 +199,7 @@ export class Game {
       this.dealerIndex = this.result.newDealerIndex;
       this.streak = this.result.streak;
     }
+    this.previousDealerIndex = this.result?.previousDealerIndex ?? this.dealerIndex;
     this.roundNo++;
     this.tributePlan = this.result ? this.result.tribute : 'none';
     const deck = shuffle([...this.cardMap.values()], this.rng);
@@ -101,22 +207,22 @@ export class Game {
     for (let i = 0; i < 4; i++) this.hands[i] = deck.slice(i * 12, i * 12 + 12);
     this.bottom = deck.slice(48, 54);
     this.revealed = new Map();
+    this.tributed = new Set();
     this.effectiveReveal = null;
     this.tributeState = null;
     this.scores = [0, 0];
     this.trick = null;
     this.result = null;
     this.rebellion = false;
+    this.awaitAutoBury=false;
     this.lastGive = null;
-    this.tributed = new Set();
     this.autoBury = null;
     this.buriedBy = null;
     this.phase = 'reveal';
-    this.revealCards = new Map(); // 每副重置，避免上一副亮牌记录残留
-    this.revealDone = [false, false, false, false];
-    this.revealOrder = null;
+    this.revealOrder = [this.dealerIndex, (this.dealerIndex + 3) % 4, (this.dealerIndex + 2) % 4, (this.dealerIndex + 1) % 4];
     this.revealIdx = 0;
-    this.currentSeat = this.dealerIndex;
+    resetReveals(this);
+    this.currentSeat = this.revealOrder[0];
   }
 
   nextRound() {
@@ -138,86 +244,25 @@ export class Game {
   handMain(seat) { return this.hands[seat].filter(c => isMain(c) || this.isRevealed(c)); }
   handScoring(seat) { return this.hands[seat].filter(c => c.points > 0); }
   handSub(seat) { return this.hands[seat].filter(c => !(isMain(c) || this.isRevealed(c))); }
-  // 有效花色：常主与已亮番的三五反都按主牌走（不按原花色），其余按花色
-  suitOf(c) { return (isChangZhu(c) || this.isRevealed(c)) ? null : followSuit(c); }
-  handFollow(seat, cat) { return this.hands[seat].filter(c => this.suitOf(c) === cat); }
+  // 亮番改变这一副的跟牌类别，不改原始牌面。
+  follow(c) { return isMain(c) || this.isRevealed(c) ? null : followSuit(c); }
+  handFollow(seat, cat) { return this.hands[seat].filter(c => this.follow(c) === cat); }
 
-  // 贡牌（进贡/退贡交换的牌）不得组成真杠/假杠/四清
-  isKongable(cards) {
-    return cards.length === 4 && sameRank(cards) && !cards.some(c => this.tributed.has(c.id));
+  legalReveals(seat=this.currentSeat) { return revealChoices(this,seat); }
+  reveal(seat,cardIds){
+    // 兼容单机版和按座位驱动的旧模拟器。联网端按登录席位提交。
+    if(arguments.length===1 && typeof seat!=='number'){cardIds=seat;seat=this.currentSeat;}
+    submitReveal(this,seat,cardIds);
+  }
+  buryReveal(ids){
+    supplement(this,ids);
+    if(this.awaitAutoBury)this.finishAutoBury();
   }
 
-  // ---------- 亮牌（同时进行：每人可同时亮/不亮，全部提交后结算；庄家可在无人亮牌时于埋底补亮） ----------
-  legalReveals(seat) {
-    if (seat == null) seat = this.dealerIndex;
-    const allow = (this.phase === 'reveal' && !this.revealDone[seat])
-      || (this.phase === 'bury' && seat === this.dealerIndex && !this.effectiveReveal);
-    if (!allow) return [];
-    const hand = this.hands[seat];
-    const byRank = {};
-    for (const c of hand) (byRank[c.rank] ||= []).push(c);
-    const out = [];
-    if ((byRank['5'] || []).length >= 3) out.push({ cardIds: byRank['5'].slice(0, 3).map(c => c.id), level: 'wu' });
-    if ((byRank['3'] || []).length >= 3) out.push({ cardIds: byRank['3'].slice(0, 3).map(c => c.id), level: 'san' });
-    return out;
-  }
-
-  reveal(seat, cardIds) {
-    if (this.phase !== 'reveal') throw new Error('BAD_PHASE');
-    if (this.revealDone[seat]) throw new Error('REVEAL_ALREADY_DONE');
-    if (cardIds !== null && cardIds !== undefined) {
-      if (!Array.isArray(cardIds) || cardIds.length !== 3) throw new Error('REVEAL_NEED_3');
-      const handSet = new Set(this.handIds(seat));
-      for (const id of cardIds) if (!handSet.has(id)) throw new Error('CARD_NOT_IN_HAND');
-      const cards = cardIds.map(id => this.cardById(id));
-      if (!cards.every(c => c.rank === cards[0].rank)) throw new Error('REVEAL_SAME_RANK');
-      const level = cards[0].rank === '5' ? 'wu' : cards[0].rank === '3' ? 'san' : null;
-      if (!level) throw new Error('REVEAL_RANK_35');
-      if (level === 'wu') {
-        if (this.effectiveReveal && this.effectiveReveal.level === 'wu') throw new Error('REVEAL_WU_TAKEN');
-        this.effectiveReveal = { seat, level, cardIds: cardIds.slice() };
-        for (const c of cards) this.revealed.set(c.id, c.rank === '5' && c.suit === 'diamond' ? 1000 : 998);
-      } else {
-        if (this.effectiveReveal) throw new Error('REVEAL_SAN_BLOCKED');
-        this.effectiveReveal = { seat, level, cardIds: cardIds.slice() };
-        for (const c of cards) this.revealed.set(c.id, 996);
-      }
-      this.revealCards.set(seat, cardIds.slice());
-    }
-    this.revealDone[seat] = true;
-    if (this.revealDone.every(Boolean)) {
-      this.rebellion = !!(this.effectiveReveal && this.players[this.effectiveReveal.seat].team !== this.players[this.dealerIndex].team);
-      if (this.rebellion) this.tributePlan = 'none';
-      if (this.tributePlan === 'none') this.enterBury();
-      else this.enterTribute();
-    }
-  }
-
-  // 庄家埋底补亮：仅当亮牌阶段无人亮牌（含庄家）时可用；庄家方亮番无造反效果
-  buryReveal(cardIds) {
-    if (this.phase !== 'bury') throw new Error('BAD_PHASE');
-    const seat = this.dealerIndex;
-    if (this.effectiveReveal) throw new Error('REVEAL_AFTER_OTHERS');
-    if (!Array.isArray(cardIds) || cardIds.length !== 3) throw new Error('REVEAL_NEED_3');
-    const handSet = new Set(this.handIds(seat));
-    for (const id of cardIds) if (!handSet.has(id)) throw new Error('CARD_NOT_IN_HAND');
-    const cards = cardIds.map(id => this.cardById(id));
-    if (!cards.every(c => c.rank === cards[0].rank)) throw new Error('REVEAL_SAME_RANK');
-    const level = cards[0].rank === '5' ? 'wu' : cards[0].rank === '3' ? 'san' : null;
-    if (!level) throw new Error('REVEAL_RANK_35');
-    if (level === 'wu') {
-      this.effectiveReveal = { seat, level, cardIds: cardIds.slice() };
-      for (const c of cards) this.revealed.set(c.id, c.rank === '5' && c.suit === 'diamond' ? 1000 : 998);
-    } else {
-      this.effectiveReveal = { seat, level, cardIds: cardIds.slice() };
-      for (const c of cards) this.revealed.set(c.id, 996);
-    }
-    this.revealCards.set(seat, cardIds.slice());
-    // 庄家方亮番不造反，阶段停留在埋底，由庄家继续选牌扣底
-  }
   enterTribute() {
     this.phase = 'tribute';
-    const d = this.dealerIndex;
+    // 只在真实跨副结算后使用原庄。首副 / 独立测试没有前一副。
+    const d = this.roundNo > 1 ? this.previousDealerIndex : this.dealerIndex;
     const mate = (d + 2) % 4;
     const takerOrder = [0, 1, 2, 3].filter(s => this.players[s].team !== this.players[d].team)
       .sort((a, b) => ((d - a + 4) % 4) - ((d - b + 4) % 4));
@@ -271,6 +316,14 @@ export class Game {
     this.bottom = [];
     const scoring = this.handScoring(this.dealerIndex);
     if (scoring.length >= 7) {
+      this.awaitAutoBury=true;
+      if(this.legalReveals(this.dealerIndex).length)return;
+      this.finishAutoBury();
+    }
+  }
+  finishAutoBury(){
+    if(this.phase!=='bury'||!this.awaitAutoBury)throw new Error('BAD_PHASE');
+    this.awaitAutoBury=false;
       const sorted = this.hands[this.dealerIndex].slice().sort((a, b) => (a.points - b.points) || (this.powerOf(a) - this.powerOf(b)) || a.id.localeCompare(b.id));
       const pick = sorted.slice(0, 6);
       const bottomPts = pick.reduce((s, c) => s + c.points, 0);
@@ -280,14 +333,15 @@ export class Game {
       this.scores[this.dealerIndex % 2] += bottomPts;
       this.autoBury = { cardIds: pick.map(c => c.id), points: bottomPts };
       this.startTrick(this.dealerIndex);
-    }
   }
 
   bury(cardIds) {
     if (this.phase !== 'bury') throw new Error('BAD_PHASE');
     if (this.currentSeat !== this.dealerIndex) throw new Error('NOT_YOUR_TURN');
     if (!Array.isArray(cardIds) || cardIds.length !== 6 || new Set(cardIds).size !== 6) throw new Error('BURY_NEED_6');
+    if (this.awaitAutoBury) throw new Error('CHOOSE_REVEAL_FIRST');
     const cards = cardIds.map(id => this.cardById(id));
+    if (!cards.every(c => this.hands[this.dealerIndex].includes(c))) throw new Error('CARD_NOT_IN_HAND');
     if (cards.some(c => c.points > 0)) throw new Error('BURY_NO_POINTS');
     this.bottom = cards;
     this.buriedBy = 'manual';
@@ -302,59 +356,17 @@ export class Game {
     this.currentSeat = leader;
   }
 
+  hasTributed(cards) { return cards.some(c => this.tributed.has(c.id)); }
   leadLegal(cardIds) {
     const cards = cardIds.map(id => this.cardById(id));
     const n = cards.length;
+    if (!n || new Set(cardIds).size !== n) return { ok: false, reason: 'BAD_LEAD' };
     if (n === 1) return { ok: true, dimension: 'single' };
-    if (n === 4 && this.isKongable(cards)) return { ok: true, dimension: cards[0].rank === '4' ? 'four_clear' : 'true_kong' };
-    if (n === 4) {
-      const q = cards.find(c => c.id === 'spade_Q');
-      if (q && !this.tributed.has(q.id)) {
-        const rest = cards.filter(c => c.id !== 'spade_Q');
-        if (rest.length === 3 && sameRank(rest) && !rest.some(c => this.tributed.has(c.id))) return { ok: true, dimension: 'fake_kong' };
-      }
-      return { ok: false, reason: 'BAD_LEAD' };
-    }
-    const follow = this.suitOf(cards[0]);
-    if (follow !== null && cards.every(c => this.suitOf(c) === follow)) {
-      if (!this.isTopNofFollow(this.currentSeat, cards, follow)) return { ok: false, reason: 'THROW_NOT_TOP' };
-      // 红桃是主牌花色：跟牌方要用主牌跟，故按"所有主牌"比较
-      if (!this.unbeatableThrow(this.currentSeat, cards, follow === 'heart' ? 'main' : follow)) return { ok: false, reason: 'THROW_NOT_BIGGEST' };
-      return { ok: true, dimension: 'throw' };
-    }
-    if (cards.every(c => isMain(c) || this.isRevealed(c))) {
-      if (!this.isTopNofMain(this.currentSeat, cards)) return { ok: false, reason: 'THROW_NOT_TOP' };
-      if (!this.unbeatableThrow(this.currentSeat, cards, 'main')) return { ok: false, reason: 'THROW_NOT_BIGGEST' };
-      return { ok: true, dimension: 'throw' };
-    }
-    return { ok: false, reason: 'BAD_LEAD' };
+    if (n === 4 && !this.hasTributed(cards) && sameRank(cards)) return { ok: true, dimension: cards[0].rank === '4' ? 'four_clear' : 'true_kong' };
+    if (!this.hasTributed(cards) && isFakeKong(cards)) return { ok: true, dimension: 'fake_kong' };
+    return checkThrow(this,cards);
   }
 
-  // 甩牌附加条件：别家同花色（或主牌）中没有比我甩出的最小牌更大的牌（PRD：保证该花色牌的最大性）
-  unbeatableThrow(seat, cards, cat) {
-    let low = Infinity;
-    for (const c of cards) low = Math.min(low, this.powerOf(c));
-    for (let s = 0; s < this.hands.length; s++) {
-      if (s === seat) continue;
-      for (const c of this.hands[s]) {
-        const sameCat = cat === 'main' ? (isMain(c) || this.isRevealed(c)) : (this.suitOf(c) === cat);
-        if (sameCat && this.powerOf(c) > low) return false;
-      }
-    }
-    return true;
-  }
-
-  isTopNofFollow(seat, cards, cat) {
-    const sorted = this.handFollow(seat, cat).slice().sort((a, b) => (this.powerOf(b) - this.powerOf(a)) || a.id.localeCompare(b.id));
-    const prefix = sorted.slice(0, cards.length).map(c => c.id).sort();
-    return JSON.stringify(cards.map(c => c.id).sort()) === JSON.stringify(prefix);
-  }
-
-  isTopNofMain(seat, cards) {
-    const sorted = this.handMain(seat).slice().sort((a, b) => (this.powerOf(b) - this.powerOf(a)) || a.id.localeCompare(b.id));
-    const prefix = sorted.slice(0, cards.length).map(c => c.id).sort();
-    return JSON.stringify(cards.map(c => c.id).sort()) === JSON.stringify(prefix);
-  }
   responseLegal(cardIds) {
     const t = this.trick;
     if (!t || !t.dimension || t.plays.length === 0) return false;
@@ -375,7 +387,7 @@ export class Game {
       return this.throwResponseOk(cards);
     }
     if (dim === 'fake_kong') {
-      if (sameRank(cards) && !cards.some(c => this.tributed.has(c.id))) return true;
+      if (cards.length === 4 && sameRank(cards) && !this.hasTributed(cards)) return true;
       if (this.hands[this.currentSeat].length < 4) return cards.length === this.hands[this.currentSeat].length;
       if (cards.length !== 4) return false;
       const handSub = this.handSub(this.currentSeat).length;
@@ -383,31 +395,34 @@ export class Game {
       return handSub >= 4 ? respSub === 4 : respSub === handSub;
     }
     if (dim === 'true_kong') return cards.length === Math.min(4, this.hands[this.currentSeat].length);
-    if (dim === 'four_clear') {
-      // 四清响应固定 4 张（手牌不足则全出），必须包含分值最高的牌（10/K 先于 5）
-      const need = Math.min(4, this.hands[this.currentSeat].length);
-      if (cards.length !== need) return false;
-      const scoring = this.handScoring(this.currentSeat).slice().sort((a, b) => (b.points - a.points) || (b.power - a.power) || a.id.localeCompare(b.id));
-      const required = scoring.slice(0, Math.min(4, scoring.length)).map((c) => c.id);
-      return required.every((id) => cardIds.includes(id));
-    }
+    if (dim === 'four_clear') return this.fourClearOk(cards);
     return false;
   }
 
+  // 跟四清必须等张。无分牌才可以用整杠替代，含分的主牌只计入分牌层。
+  fourClearOk(cards) {
+    if (cards.length !== 4) return false;
+    const hand = this.hands[this.currentSeat];
+    if (!hand.some(c => c.points) && !this.hasTributed(cards) && (sameRank(cards) || isFakeKong(cards))) return true;
+    const priority = c => c.points || (isMain(c) || this.isRevealed(c) ? 1 : 0);
+    const lowest = Math.min(...cards.map(priority));
+    return hand.every(c => priority(c) <= lowest || cards.includes(c));
+  }
+
   singleResponseOk(card, lead) {
-    const cat = (isMain(lead) || this.isRevealed(lead)) ? 'main' : followSuit(lead); // 红桃主花色/已亮番：按主牌处理
+    const cat = this.follow(lead) ?? 'main';
     if (cat === 'main') {
       if (this.handMain(this.currentSeat).length > 0) return isMain(card) || this.isRevealed(card);
       return true;
     }
-    if (this.handFollow(this.currentSeat, cat).length > 0) return this.suitOf(card) === cat;
+    if (this.handFollow(this.currentSeat, cat).length > 0) return this.follow(card) === cat;
     return true;
   }
 
   throwResponseOk(cards) {
     const leadCards = this.trick.plays[0].cardIds.map(id => this.cardById(id));
-    const leadFollow = this.suitOf(leadCards[0]);
-    const isSuitThrow = leadFollow !== null && leadCards.every(c => this.suitOf(c) === leadFollow);
+    const leadFollow = this.follow(leadCards[0]);
+    const isSuitThrow = leadFollow !== null && leadCards.every(c => this.follow(c) === leadFollow);
     const isMainThrow = !isSuitThrow && leadCards.every(c => isMain(c) || this.isRevealed(c));
     if (isMainThrow) {
       const need = Math.min(this.handMain(this.currentSeat).length, cards.length);
@@ -415,7 +430,7 @@ export class Game {
       return have === need;
     }
     const need = Math.min(this.handFollow(this.currentSeat, leadFollow).length, cards.length);
-    const have = cards.filter(c => this.suitOf(c) === leadFollow).length;
+    const have = cards.filter(c => this.follow(c) === leadFollow).length;
     return have === need;
   }
 
@@ -427,24 +442,10 @@ export class Game {
     if (t.plays.length === 0 || t.plays.length === 4) {
       const out = [];
       for (const c of hand) out.push({ cardIds: [c.id], dimension: 'single' });
-      const cats = {};
-      for (const c of hand) { const f = this.suitOf(c); if (f) (cats[f] ||= []).push(c); }
-      for (const [cat, list] of Object.entries(cats)) {
-        list.sort((a, b) => (this.powerOf(b) - this.powerOf(a)) || a.id.localeCompare(b.id));
-        for (let n = 2; n <= list.length; n++) {
-          const picked = list.slice(0, n);
-          if (this.unbeatableThrow(seat, picked, cat === 'heart' ? 'main' : cat)) out.push({ cardIds: picked.map(c => c.id), dimension: 'throw' });
-        }
-      }
-      const mains = this.handMain(seat).slice().sort((a, b) => (this.powerOf(b) - this.powerOf(a)) || a.id.localeCompare(b.id));
-      for (let n = 2; n <= mains.length; n++) {
-        const picked = mains.slice(0, n);
-        if (this.unbeatableThrow(seat, picked, 'main')) out.push({ cardIds: picked.map(c => c.id), dimension: 'throw' });
-      }
       const q = hand.find(c => c.id === 'spade_Q');
-      if (q && !this.tributed.has(q.id)) {
+      if (q) {
         const byRank = {};
-        for (const c of hand) if (c.id !== 'spade_Q' && !this.tributed.has(c.id)) (byRank[c.rank] ||= []).push(c);
+        for (const c of hand) if (c.id !== 'spade_Q') (byRank[c.rank] ||= []).push(c);
         for (const list of Object.values(byRank)) {
           if (list.length < 3) continue;
           for (const three of combosOf(list, 3)) out.push({ cardIds: [q.id, ...three.map(c => c.id)], dimension: 'fake_kong' });
@@ -453,9 +454,9 @@ export class Game {
       const byRank = {};
       for (const c of hand) (byRank[c.rank] ||= []).push(c);
       for (const list of Object.values(byRank)) {
-        if (list.length === 4 && !list.some(c => this.tributed.has(c.id))) out.push({ cardIds: list.map(c => c.id), dimension: list[0].rank === '4' ? 'four_clear' : 'true_kong' });
+        if (list.length === 4) out.push({ cardIds: list.map(c => c.id), dimension: list[0].rank === '4' ? 'four_clear' : 'true_kong' });
       }
-      return dedupe(out);
+      return leadChoices(this,out);
     }
     const dim = t.dimension;
     const out = [];
@@ -473,54 +474,46 @@ export class Game {
       if (hand.length < 4) out.push({ cardIds: hand.map(c => c.id), dimension: 'true_kong' });
       else for (const comb of combosOf(hand, 4)) out.push({ cardIds: comb.map(c => c.id), dimension: 'true_kong' });
     } else if (dim === 'four_clear') {
-      const hand = this.hands[seat];
-      const scoring = this.handScoring(seat).slice().sort((a, b) => (b.points - a.points) || (b.power - a.power) || a.id.localeCompare(b.id));
-      const need = Math.min(4, hand.length);
-      const ids = scoring.slice(0, Math.min(4, scoring.length)).map((c) => c.id);
-      for (const c of hand) { if (ids.length >= need) break; if (!ids.includes(c.id)) ids.push(c.id); }
-      out.push({ cardIds: ids, dimension: 'four_clear' });
+      for (const comb of combosOf(hand, 4)) {
+        if (this.fourClearOk(comb)) out.push({ cardIds: comb.map(c => c.id), dimension: 'four_clear' });
+      }
     }
     return dedupe(out);
   }
 
-  playHints() {
+  playHints(choices = this.legalPlays()) {
     if (this.phase !== 'trick' || !this.trick) return null;
     const t = this.trick;
     const seat = this.currentSeat;
     if (t.plays.length === 0 || t.plays.length === 4) {
       const allowed = new Set();
-      for (const p of this.legalPlays()) for (const id of p.cardIds) allowed.add(id);
+      for (const p of choices) for (const id of p.cardIds) allowed.add(id);
       return { count: null, allowed: [...allowed], dimension: 'lead' };
     }
     const dim = t.dimension;
-    if (dim === 'single') return { count: 1, allowed: this.legalPlays().map(p => p.cardIds[0]), dimension: 'single' };
-    if (dim === 'throw') return { count: t.plays[0].cardIds.length, allowed: [...new Set(this.legalPlays().flatMap(p => p.cardIds))], dimension: 'throw' };
-    if (dim === 'fake_kong') return { count: 4, allowed: [...new Set(this.legalPlays().flatMap(p => p.cardIds))], dimension: 'fake_kong' };
-    if (dim === 'true_kong') return { count: 4, allowed: this.handIds(seat), dimension: 'true_kong' };
+    if (dim === 'single') return { count: 1, allowed: choices.map(p => p.cardIds[0]), dimension: 'single' };
+    if (dim === 'throw') return { count: Math.min(t.plays[0].cardIds.length, this.hands[seat].length), allowed: [...new Set(choices.flatMap(p => p.cardIds))], dimension: 'throw' };
+    if (dim === 'fake_kong') return { count: Math.min(4, this.hands[seat].length), allowed: [...new Set(choices.flatMap(p => p.cardIds))], dimension: 'fake_kong' };
+    if (dim === 'true_kong') return { count: Math.min(4, this.hands[seat].length), allowed: this.handIds(seat), dimension: 'true_kong' };
     if (dim === 'four_clear') {
-      const hand = this.hands[seat];
-      const scoring = this.handScoring(seat).slice().sort((a, b) => (b.points - a.points) || (b.power - a.power) || a.id.localeCompare(b.id));
-      const need = Math.min(4, hand.length);
-      const ids = scoring.slice(0, Math.min(4, scoring.length)).map((c) => c.id);
-      for (const c of hand) { if (ids.length >= need) break; if (!ids.includes(c.id)) ids.push(c.id); }
-      return { count: 4, allowed: ids, dimension: 'four_clear', auto: true };
+      return { count: 4, allowed: [...new Set(choices.flatMap(p => p.cardIds))], dimension: 'four_clear' };
     }
     return null;
   }
 
   play(cardIds) {
     if (this.phase !== 'trick' || !this.trick) throw new Error('BAD_PHASE');
-    if (!Array.isArray(cardIds) || cardIds.length === 0) throw new Error('BAD_PLAY');
-    if (this.trick.plays.length === 4) {
-      this.trick = { leaderSeat: this.currentSeat, dimension: null, plays: [], winnerSeat: null, pointsWon: 0 };
-    }
+    const newTrick = this.trick.plays.length === 4;
+    if (!Array.isArray(cardIds) || (!cardIds.length && (newTrick || !this.trick.plays.length))) throw new Error('BAD_PLAY');
+    if (new Set(cardIds).size !== cardIds.length) throw new Error('BAD_CARDS');
     const seat = this.currentSeat;
     const ids = cardIds.slice();
     const handSet = new Set(this.handIds(seat));
     for (const id of ids) if (!handSet.has(id)) throw new Error('CARD_NOT_IN_HAND');
-    if (this.trick.plays.length === 0) {
+    if (newTrick || this.trick.plays.length === 0) {
       const r = this.leadLegal(ids);
       if (!r.ok) throw new Error(r.reason || 'BAD_LEAD');
+      if (newTrick) this.startTrick(seat);
       this.trick.dimension = r.dimension;
     } else {
       if (!this.responseLegal(ids)) throw new Error('ILLEGAL_RESPONSE');
@@ -560,14 +553,14 @@ export class Game {
 
   resolveSingle(plays) {
     const lead = this.cardById(plays[0].cardIds[0]);
-    const cat = (isMain(lead) || this.isRevealed(lead)) ? 'main' : followSuit(lead); // 红桃主花色/已亮番：按主牌处理
+    const cat = this.follow(lead) ?? 'main';
     let best = null;
     plays.forEach((p, i) => {
       if (p.cardIds.length === 0) return;
       const c = this.cardById(p.cardIds[0]);
       let key;
       if (isMain(c) || this.isRevealed(c)) key = 2;
-      else if (cat !== 'main' && this.suitOf(c) === cat) key = 1;
+      else if (cat !== 'main' && this.follow(c) === cat) key = 1;
       else key = 0;
       const pw = this.powerOf(c);
       if (!best || key > best.key || (key === best.key && pw > best.pw)) best = { i, key, pw };
@@ -589,7 +582,7 @@ export class Game {
   resolveKong(plays) {
     const kongs = plays.map((p, i) => {
       const cards = p.cardIds.map(id => this.cardById(id));
-      return this.isKongable(cards) ? { i, rank: cards[0].rank } : null;
+      return sameRank(cards) && cards.length === 4 && !this.hasTributed(cards) ? { i, rank: cards[0].rank } : null;
     }).filter(Boolean);
     if (kongs.length === 0) return plays[0].seat;
     let best = kongs[0];
@@ -614,6 +607,7 @@ export class Game {
       tribute = x >= 80 ? 'double' : x >= 60 ? 'single' : 'none';
     }
     this.result = {
+      previousDealerIndex: this.dealerIndex,
       scores: this.scores.slice(),
       x,
       dealerStay,
@@ -634,6 +628,8 @@ export class Game {
       currentSeat: this.currentSeat,
       streak: this.streak,
       rebellion: this.rebellion,
+      awaitAutoBury:this.awaitAutoBury,
+      reveals:this.reveals.map(r=>({...r,cardIds:r.cardIds.slice()})),
       players: this.players.map(p => ({ ...p })),
       seats: this.players.map(p => ({ ...p })),
       hands,
@@ -657,8 +653,8 @@ export class Game {
       result: this.result ? { ...this.result, scores: this.result.scores.slice() } : null,
       revealOrder: this.revealOrder ? this.revealOrder.slice() : null,
       revealIdx: this.revealIdx,
-      revealDone: this.revealDone ? this.revealDone.slice() : null,
-      revealCards: Object.fromEntries(this.revealCards),
+      revealDone:this.revealDone.slice(),
+      revealCards:Object.fromEntries(this.reveals.map(r=>[r.seat,this.reveals.filter(x=>x.seat===r.seat).flatMap(x=>x.cardIds)])),
     };
   }
 }

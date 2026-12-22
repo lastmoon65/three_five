@@ -1,103 +1,299 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>红心对决 · 联网版</title>
-  <link rel="stylesheet" href="./style.css">
-</head>
-<body>
-  <div id="app">
-    <div id="loginView">
-      <h1>红心对决 · 联网版</h1>
-      <p class="sub">私人房间 · 四人私玩</p>
-      <input id="username" placeholder="用户名" autocomplete="username">
-      <input id="password" type="password" placeholder="密码" autocomplete="current-password">
-      <button id="loginBtn">登 录</button>
-      <p id="loginMsg"></p>
-      <p class="tip">朋友账号：erxiao / chendao / wangzong / yuyu / jingge / tingjie / caoyi / guoxiang / niebo / zhangdada / shanliangjiejie / xingfu / pingan，密码 123456</p>
-    </div>
-
-    <div id="modeView" class="hidden">
-      <h1>红心对决 · 联网版</h1>
-      <p class="sub">选择模式开始</p>
-      <button id="mode4Btn">4 人模式（一副牌）</button>
-      <button id="mode6Btn">6 人模式（两副牌）</button>
-      <p class="tip">两种模式房间不互通</p>
-    </div>
-
-    <div id="hallView" class="hidden">
-      <header class="hallHead">
-        <span>欢迎，<b id="me"></b> · <span id="modeLabel"></span></span>
-        <button id="modeSwitchBtn" class="ghost">切换模式</button>
-        <button id="logoutBtn" class="ghost">退出</button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a3732" />
+    <title>红心对决 · 好友牌桌</title>
+    <link rel="icon" href="./heart.svg" type="image/svg+xml" />
+    <script>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('hx_theme') || 'system';
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./game.css" />
+    <link rel="stylesheet" href="./stack.css" />
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <symbol id="copy" viewBox="0 0 24 24">
+          <rect x="8" y="8" width="13" height="13" rx="3" />
+          <path d="M15 5V4a2 2 0 0 0-2-2H5a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2h1" />
+        </symbol>
+        <symbol id="gear" viewBox="0 0 24 24">
+          <path d="M4 6h10m4 0h2M4 12h2m4 0h10M4 18h8m4 0h4" />
+          <circle cx="16" cy="6" r="2" />
+          <circle cx="8" cy="12" r="2" />
+          <circle cx="14" cy="18" r="2" />
+        </symbol>
+        <symbol id="enter" viewBox="0 0 24 24">
+          <path d="M3 12h14m-6-6 6 6-6 6m5-15h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3" />
+        </symbol>
+        <symbol id="account" viewBox="0 0 24 24">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 21a8 7 0 0 1 16 0" />
+        </symbol>
+        <symbol id="lock" viewBox="0 0 24 24">
+          <rect x="4" y="10" width="16" height="12" rx="3" />
+          <path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2" />
+        </symbol>
+        <symbol id="eye" viewBox="0 0 24 24">
+          <path d="M2 12Q12-4 22 12Q12 28 2 12Z" />
+          <circle cx="12" cy="12" r="3" />
+        </symbol>
+        <symbol id="swap" viewBox="0 0 24 24"><path d="M4 7h16l-4-4M20 17H4l4 4" /></symbol>
+        <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></symbol>
+        <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      </defs>
+    </svg>
+    <main id="app">
+      <header id="mast">
+        <div class="wordmark"><img src="./heart.svg" width="31" height="31" alt="" />红心对决</div>
+        <button id="settings" class="icon-btn" aria-label="牌局设置和玩法">
+          <svg><use href="#gear" /></svg>
+        </button>
       </header>
-      <section class="actions">
-        <button id="createRoomBtn">创建房间</button>
-        <button id="joinRoomBtn">加入房间</button>
+      <section id="loginView" class="screen">
+        <div class="hero">
+          <img class="mascot" src="./dealer.svg" width="320" height="178" alt="" />
+          <h1>红心对决</h1>
+          <p class="ribbon">四人对家 <i>♦</i> 六人组队</p>
+        </div>
+        <form id="loginForm" class="panel" novalidate>
+          <h2 id="loginTitle">登录牌桌</h2>
+          <div id="credentials">
+            <label class="field"
+              ><svg><use href="#account" /></svg
+              ><input
+                id="username"
+                aria-label="账号"
+                placeholder="输入账号"
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
+                enterkeyhint="next"
+            /></label>
+            <label class="field"
+              ><svg><use href="#lock" /></svg
+              ><input
+                id="password"
+                type="password"
+                aria-label="密码"
+                placeholder="输入密码"
+                autocomplete="current-password"
+                enterkeyhint="go" /><button
+                type="button"
+                id="togglePass"
+                class="icon-btn"
+                aria-label="显示密码"
+                aria-pressed="false"
+              >
+                <svg><use href="#eye" /></svg></button
+            ></label>
+          </div>
+          <div hidden id="demoModes" class="segmented" role="group" aria-label="牌桌人数">
+            <button type="button" data-mode="p4" aria-pressed="true">四人 · 2 对 2</button
+            ><button type="button" data-mode="p6" aria-pressed="false">六人 · 3 对 3</button>
+          </div>
+          <p id="demoNote" hidden></p>
+          <p role="alert" id="loginMsg" class="error"></p>
+          <button id="loginBtn" class="primary wide" type="submit">登录</button>
+          <button id="rules" type="button" class="text-btn">查看玩法</button>
+        </form>
       </section>
-      <section id="joinPanel" class="panel hidden">
-        <input id="joinRoomInput" placeholder="4 位房间号" inputmode="numeric" maxlength="6">
-        <button id="joinConfirmBtn">加入</button>
-        <button id="joinCancelBtn" class="ghost">取消</button>
-      </section>
-      <p class="tip" id="hallTip"></p>
-      <section class="panel">
-        <h3>在线玩家</h3>
+      <section id="hallView" class="screen" hidden>
+        <div class="profile">
+          <div class="avatar face0" id="portrait" aria-hidden="true">
+            <i class="eyes"></i><i class="mouth"></i>
+          </div>
+          <div>
+            <small>欢迎回来</small>
+            <h2 id="me"></h2>
+          </div>
+          <button class="text-btn" id="logoutBtn">退出登录</button>
+        </div>
+        <div class="invitation">
+          <div>
+            <small id="hallMode"></small>
+            <h1>好友牌局</h1>
+          </div>
+          <img src="./dealer.svg" width="180" height="100" alt="" />
+        </div>
+        <div id="hallModes" class="segmented" role="group" aria-label="牌桌人数">
+          <button type="button" data-mode="p4" aria-pressed="true">四人 · 2 对 2</button
+          ><button type="button" data-mode="p6" aria-pressed="false">六人 · 3 对 3</button>
+        </div>
+        <div class="pair">
+          <button class="primary" id="createRoomBtn">
+            <svg><use href="#plus" /></svg><span id="createRoomLabel">创建房间</span>
+          </button>
+          <button id="joinRoomBtn">
+            <svg><use href="#enter" /></svg>加入房间
+          </button>
+        </div>
+        <form id="joinPanel" class="panel" hidden>
+          <div class="row">
+            <label for="joinRoomInput">输入房间号</label
+            ><button class="icon-btn" type="button" aria-label="取消加入" id="joinCancelBtn">
+              <svg><use href="#close" /></svg>
+            </button>
+          </div>
+          <input
+            id="joinRoomInput"
+            aria-label="6 位房间号"
+            placeholder="6 位房间号"
+            inputmode="numeric"
+            maxlength="6"
+            autocomplete="off"
+          />
+          <p id="joinMsg" class="error" role="alert"></p>
+          <button id="joinConfirmBtn" class="primary wide" type="submit">加入房间</button>
+        </form>
+        <div class="row">
+          <h3>在线牌友</h3>
+          <small id="onlineCount"></small>
+        </div>
         <ul id="onlineList"></ul>
       </section>
-    </div>
-
-    <div id="gameView" class="hidden">
-      <header class="hallHead">
-        <span>第 <b id="gRound"></b> 副 · <span id="gPhase"></span></span>
-        <span id="gScore"></span>
-        <button id="gLeaveBtn" class="ghost">退出房间</button>
-        <button id="gResetBtn" class="ghost">重置</button>
-      </header>
-      <div id="table">
-        <div id="seatTopL" class="seat opponent hidden"></div>
-        <div id="seatTop" class="seat opponent"></div>
-        <div id="seatTopR" class="seat opponent hidden"></div>
-        <div id="seatLeft" class="seat opponent"></div>
-        <section id="trick">
-          <div id="trickInfo"></div>
-          <div id="trickCards"></div>
-          <div id="trickResult"></div>
-          <div id="bottomBar"></div>
-        </section>
-        <div id="seatRight" class="seat opponent"></div>
-      </div>
-      <section id="handArea">
-        <div id="handTitle"></div>
-        <div id="handCards"></div>
-        <div id="actionBar">
-          <div id="hint"></div>
-          <div id="buttons"></div>
+      <section id="roomView" class="screen" hidden>
+        <div class="room-ticket">
+          <div>
+            <small>房间号</small>
+            <h1 id="roomNum"></h1>
+          </div>
+          <button id="copyRoomBtn">
+            <svg><use href="#copy" /></svg>复制
+          </button>
+        </div>
+        <div class="row">
+          <h3 id="teamTitle">对家组队</h3>
+          <button id="swapBtn" class="text-btn">
+            <svg><use href="#swap" /></svg><span id="swapLabel">互换 3 / 4 号位</span>
+          </button>
+        </div>
+        <div id="seats"></div>
+        <p id="roomTip" class="hint" role="status"></p>
+        <div class="pair">
+          <button id="readyBtn">准备</button><button id="startGameBtn" class="primary">开始游戏</button>
+        </div>
+        <button class="text-btn wide" id="leaveRoomBtn">离开房间</button>
+      </section>
+      <section id="gameView" class="screen" hidden>
+        <div class="scorebar">
+          <div id="ourSide" class="score"><span>我方</span><b id="ourScore"></b></div>
+          <div class="round">第 <b id="gRound"></b> 副 <i></i> <span id="gPhase"></span></div>
+          <div id="theirSide" class="score"><b id="theirScore"></b><span>对方</span></div>
+        </div>
+        <div id="table">
+          <div id="opponents"></div>
+          <div id="gCenter"></div>
+          <button id="showPlays" aria-label="放大看牌与回看上墩">
+            <svg><use href="#eye" /></svg>看牌
+          </button>
+          <span id="trickKind"></span>
+          <div id="mySeat"></div>
+        </div>
+        <button type="button" id="revealLog" aria-label="查看亮番记录" hidden></button>
+        <div id="bottomBar" hidden></div>
+        <section id="result" class="panel" hidden></section>
+        <div id="dock">
+          <div class="row status">
+            <p id="gMsg" role="status"></p>
+            <span id="count"></span><button id="organize" type="button">理牌</button>
+          </div>
+          <div id="gHand" aria-label="我的手牌"></div>
+          <div id="gButtons"></div>
         </div>
       </section>
-    </div>
-
-    <div id="roomView" class="hidden">
-      <header class="hallHead">
-        <span>房间 <b id="roomNum"></b> · <span id="roomMode"></span></span>
-        <button id="copyRoomBtn" class="ghost">复制房号</button>
-      </header>
-      <div id="seats"></div>
-      <section class="actions">
-        <button id="readyBtn">准备</button>
-        <button id="startGameBtn" class="ghost">开始游戏</button>
-        <button id="swapBtn" class="ghost">互换 3/4 号位</button>
-        <button id="leaveRoomBtn" class="ghost">离开房间</button>
-      </section>
-      <p class="tip" id="roomTip"></p>
-    </div>
-  </div>
-  <div id="connMsg"></div>
-  <div id="rotatePrompt" class="hidden">
-    <span>竖屏也能玩，横屏体验更好</span>
-    <button id="rotatePromptClose" type="button">知道了</button>
-  </div>
-  <script type="module" src="./app.js"></script>
-</body>
+    </main>
+    <div id="lens" hidden aria-hidden="true"></div>
+    <dialog id="sheet">
+      <div class="row">
+        <h2>牌局设置</h2>
+        <button class="icon-btn" id="closeSheet" aria-label="关闭设置">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <div class="row">
+        <label for="theme">外观</label
+        ><select id="theme">
+          <option value="system">跟随系统</option>
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="layout">牌桌布局</label>
+        <select id="layout">
+          <option value="stack">叠放大牌</option>
+          <option value="grid">平铺</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="motion">打牌动效</label>
+        <select id="motion">
+          <option value="auto">标准</option>
+          <option value="slow">慢放</option>
+          <option value="off">关闭</option>
+        </select>
+      </div>
+      <div id="tableInfo"></div>
+      <details id="ruleDetail">
+        <summary>玩法与计分</summary>
+        <p>
+          四人对家组队，逆时针出牌。5 算 5 分，10 和 K 各 10 分，每副共 100 分。闲家拿到 40 分换庄，60
+          分单进贡，80 分双进贡。达到门槛才由输家向赢家进贡。
+        </p>
+        <p>
+          六人间隔组队，逆时针出牌。两副共 200 分，每人 17 张。闲家拿到 80 分换庄，120 分单进贡，160
+          分三进贡。上一副输方向赢方进贡，按原庄起顺时针配对。只有闲家方造反成功才计人数，一人免单贡，两人免三贡。
+        </p>
+        <p>
+          红桃为主，方块 5 最大。同时亮番，每人一次。三张 3 或三张 5
+          可亮为主牌，同番、不同番都独立生效。四人桌闲家亮番免贡。庄家拿底后还可补亮一次。庄家拿底后扣回 6
+          张无分牌，底牌公开。
+        </p>
+        <p>
+          领出可选单牌、甩牌、真杠、假杠或四清。每家跟相同张数。红桃、常主和已亮三五番同属主牌。甩牌须为本门最大的若干张，其他人同门不能有牌大于其中最小张。进退贡牌不能亮番、组杠或四清。点「理牌」后先点要移动的牌，再点目标位置。完成理牌后，点牌选中，再点一次取消，按「出牌」才送出。叠放时按住手牌可滑动放大查看，松手不改变选择。
+        </p>
+        <p id="clearRule"></p>
+      </details>
+      <button id="dissolve" class="danger wide" hidden>解散房间</button>
+    </dialog>
+    <dialog id="review" aria-labelledby="reviewTitle">
+      <div class="row">
+        <h2 id="reviewTitle">看牌</h2>
+        <button class="icon-btn" id="closeReview" aria-label="关闭看牌">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <div class="segmented">
+        <button id="reviewNow">本墩</button><button id="reviewLast">上墩</button
+        ><button id="reviewBottom">底牌</button><button id="reviewFan">亮番</button>
+      </div>
+      <div id="readout"></div>
+    </dialog>
+    <dialog id="swapSheet">
+      <h2>互换座位</h2>
+      <div class="row">
+        <select id="swapA" aria-label="第一位"></select
+        ><svg width="22" height="22" stroke="currentColor" fill="none"><use href="#swap" /></svg
+        ><select id="swapB" aria-label="第二位"></select>
+      </div>
+      <div class="pair">
+        <button id="cancelSwap">取消</button><button id="confirmSwap" class="primary">确认互换</button>
+      </div>
+    </dialog>
+    <dialog id="confirmSheet">
+      <h2>确定解散房间？</h2>
+      <p>牌友将全部回到大厅，当前牌局无法恢复。</p>
+      <div class="pair">
+        <button id="cancelLeave">取消</button><button id="confirmLeave" class="danger">确认解散</button>
+      </div>
+    </dialog>
+    <div id="connMsg" role="status" hidden></div>
+    <script type="module" src="./app.js"></script>
+  </body>
 </html>

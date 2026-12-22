@@ -1,9 +1,14 @@
-// test/four-clear.test.mjs — 四清响应固定 4 张牌：先垫高分（10/K 先于 5），分牌不足则全部分牌+任意补足
+// test/four-clear.test.mjs — 四清响应固定 4 张牌：先垫高分（10/K 先于 5），分牌不足则全部分牌+先主后副补足
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../game/game.mjs';
 import { Game6 } from '../game/game6.mjs';
 
+function follow(g,seat){
+ const mains=g.handMain(seat).filter(c=>!c.points);
+ const subs=g.handSub(seat).filter(c=>!c.points);
+ return [...mains,...subs].slice(0,4).map(c=>c.id);
+}
 const NO_POINT = (c) => c.points === 0;
 
 function craft(game, wantByIds, filters) {
@@ -50,9 +55,9 @@ test('4p：四清响应固定 4 张；分牌多时出最高的 4 张（3K+10，�
   // 出最高的 4 张（3K+10）合法
   g.play(['spade_K', 'club_K', 'diamond_K', 'heart_10']);
   // 无分牌玩家也须垫 4 张
-  const s2 = g.hands[2].filter(NO_POINT).slice(0, 4).map((c) => c.id);
+  const s2 = follow(g,2);
   g.play(s2);
-  const s1 = g.hands[1].filter(NO_POINT).slice(0, 4).map((c) => c.id);
+  const s1 = follow(g,1);
   g.play(s1);
   const s = g.state();
   assert.equal(s.trick.winnerSeat, 0);
@@ -61,7 +66,7 @@ test('4p：四清响应固定 4 张；分牌多时出最高的 4 张（3K+10，�
   assert.equal(s.phase, 'trick');
 });
 
-test('4p：分牌不足 4 张时，分牌全出 + 任意补足到 4 张', () => {
+test('4p：分牌不足 4 张时，分牌全出 + 先主后副补足到 4 张', () => {
   const g = craft(new Game(['a', 'b', 'c', 'd']), {
     0: ['spade_4', 'club_4', 'diamond_4', 'heart_4'],
     3: ['heart_10', 'spade_5'], // 2 张分牌
@@ -73,11 +78,11 @@ test('4p：分牌不足 4 张时，分牌全出 + 任意补足到 4 张', () => 
   g.play(['spade_4', 'club_4', 'diamond_4', 'heart_4']);
   // 只出 2 张分牌被拒（须补足 4 张）
   assert.throws(() => g.play(['heart_10', 'spade_5']), /ILLEGAL_RESPONSE/);
-  const fillers = g.hands[3].filter((c) => c.id !== 'heart_10' && c.id !== 'spade_5').slice(0, 2).map((c) => c.id);
+  const fillers = follow(g,3).slice(0,2);
   g.play(['heart_10', 'spade_5', ...fillers]);
   // 其余玩家补足 4 张，让本墩打完
-  g.play(g.hands[2].filter(NO_POINT).slice(0, 4).map((c) => c.id));
-  g.play(g.hands[1].filter(NO_POINT).slice(0, 4).map((c) => c.id));
+  g.play(follow(g,2));
+  g.play(follow(g,1));
   assert.equal(g.state().trick.winnerSeat, 0);
 });
 
@@ -93,11 +98,11 @@ test('6p：四清响应固定 4 张、优先高分', () => {
   assert.throws(() => g.play(['spade_K_0', 'club_K_0', 'diamond_K_0', 'spade_5_0']), /ILLEGAL_RESPONSE/);
   g.play(['spade_K_0', 'club_K_0', 'diamond_K_0', 'heart_10_0']);
   for (let i = 4; i >= 1; i--) {
-    const ids = g.hands[i].filter(NO_POINT).slice(0, 4).map((c) => c.id);
+    const ids = follow(g,i);
     g.play(ids);
   }
   const s = g.state();
-  assert.equal(s.trick.winnerSeat, 0);
-  assert.equal(s.trick.pointsWon, 40);
+  assert.equal(s.lastTrick.winnerSeat, 0);
+  assert.equal(s.lastTrick.pointsWon, 40);
   assert.equal(g.hands[5].length, 17 - 4);
 });

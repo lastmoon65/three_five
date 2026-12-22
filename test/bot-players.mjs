@@ -92,7 +92,7 @@ async function bot(name) {
   }
 
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
-  ws.send(JSON.stringify({ type: 'auth', data: { username: name, password: '123456' } }));
+  ws.send(JSON.stringify({ type: 'auth', data: { username: name, password: process.env.HX_TEST_PASSWORD } }));
   log(`${name} 已连接`);
 }
 

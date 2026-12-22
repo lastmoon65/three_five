@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../game/game.mjs';
 import { Game6 } from '../game/game6.mjs';
-import { startNetServer } from '../net-server.mjs';
+import { startTestServer as startNetServer } from './fixtures.mjs';
 
 test('引擎：亮牌张数错误/非数组/空值都报 REVEAL_NEED_3，不抛 TypeError', () => {
   const g = new Game(['a', 'b', 'c', 'd']);
@@ -89,7 +89,7 @@ function waitError(inbox, ms = 8000) {
 }
 async function login(name) {
   const c = await conn();
-  send(c.ws, { type: 'auth', data: { username: name, password: '123456' } });
+  send(c.ws,{type:'auth',data:{username:name,password:'local-test-only'}});
   await waitMsg(c.inbox, 'auth_ok');
   send(c.ws, { type: 'leave_room' });
   await new Promise((r) => setTimeout(r, 200));
@@ -99,14 +99,14 @@ async function login(name) {
 
 test('服务端：reveal 传 2 张牌返回 BAD_REVEAL（不静默当作跳过）', async () => {
   const users = [];
-  for (const n of ['player1', 'player2', 'player3', 'player4']) users.push(await login(n));
+  for(let i=1;i<=4;i++)users.push(await login('player'+i));
   send(users[0].ws, { type: 'create_room' });
   const created = await waitMsg(users[0].inbox, 'room_updated');
   for (let i = 1; i < 4; i++) {
     send(users[i].ws, { type: 'join_room', data: { roomId: created.data.roomId } });
     await waitMsg(users[i].inbox, 'room_updated');
   }
-  for (const u of users) send(u.ws, { type: 'ready' });
+  for (const u of users) send(u.ws, { type: 'ready', data:{ready:true} });
   await new Promise((r) => setTimeout(r, 400));
   send(users[0].ws, { type: 'start_game' });
   await waitMsg(users[0].inbox, 'game_state');

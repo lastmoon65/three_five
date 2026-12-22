@@ -1,11 +1,11 @@
 // test/net-server.test.mjs — M1 联网骨架契约测试
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startNetServer } from '../net-server.mjs';
+import { startTestServer } from './fixtures.mjs';
 
 let app, port;
 const sockets = [];
-before(async () => { app = await startNetServer({ port: 0 }); port = app.port; });
+before(async () => { app = await startTestServer({ port: 0 }); port = app.port; });
 after(async () => {
   for (const s of sockets) { try { s.close(); } catch { /* 忽略 */ } }
   await new Promise((r) => setTimeout(r, 120));
@@ -36,7 +36,7 @@ function waitMsg(inbox, type, timeout = 2500) {
 
 test('错误密码返回 AUTH_FAIL', async () => {
   const { ws, inbox } = await connect();
-  send(ws, { type: 'auth', data: { username: 'player1', password: 'wrong' } });
+  send(ws, { type: 'auth', data: { username: 'player1', password: 'invalid-fixture' } });
   const m = await waitMsg(inbox, 'error');
   assert.equal(m.data.code, 'AUTH_FAIL');
   ws.close();
@@ -44,7 +44,7 @@ test('错误密码返回 AUTH_FAIL', async () => {
 
 test('正确登录返回 auth_ok 与 token', async () => {
   const { ws, inbox } = await connect();
-  send(ws, { type: 'auth', data: { username: 'player1', password: '123456' } });
+  send(ws, { type: 'auth', data: { username: 'player1', password: 'local-test-only' } });
   const m = await waitMsg(inbox, 'auth_ok');
   assert.ok(typeof m.data.token === 'string' && m.data.token.length > 10);
   assert.equal(m.data.user.username, 'player1');
@@ -53,7 +53,7 @@ test('正确登录返回 auth_ok 与 token', async () => {
 
 test('token 重连免登录', async () => {
   const c1 = await connect();
-  send(c1.ws, { type: 'auth', data: { username: 'player2', password: '123456' } });
+  send(c1.ws, { type: 'auth', data: { username: 'player2', password: 'local-test-only' } });
   const ok1 = await waitMsg(c1.inbox, 'auth_ok');
   c1.ws.close();
   const c2 = await connect();
@@ -65,10 +65,10 @@ test('token 重连免登录', async () => {
 
 test('重复登录顶掉旧连接（单会话）', async () => {
   const c1 = await connect();
-  send(c1.ws, { type: 'auth', data: { username: 'player3', password: '123456' } });
+  send(c1.ws, { type: 'auth', data: { username: 'player3', password: 'local-test-only' } });
   await waitMsg(c1.inbox, 'auth_ok');
   const c2 = await connect();
-  send(c2.ws, { type: 'auth', data: { username: 'player3', password: '123456' } });
+  send(c2.ws, { type: 'auth', data: { username: 'player3', password: 'local-test-only' } });
   await waitMsg(c2.inbox, 'auth_ok');
   const kicked = await waitMsg(c1.inbox, 'kicked');
   assert.equal(kicked.data.reason, 'NEW_SESSION');
@@ -88,10 +88,10 @@ function waitPresence(inbox, predicate, timeout = 2500) {
 }
 test('在线列表广播 presence', async () => {
   const c1 = await connect();
-  send(c1.ws, { type: 'auth', data: { username: 'player1', password: '123456' } });
+  send(c1.ws, { type: 'auth', data: { username: 'player1', password: 'local-test-only' } });
   await waitMsg(c1.inbox, 'auth_ok');
   const c2 = await connect();
-  send(c2.ws, { type: 'auth', data: { username: 'player2', password: '123456' } });
+  send(c2.ws, { type: 'auth', data: { username: 'player2', password: 'local-test-only' } });
   await waitMsg(c2.inbox, 'auth_ok');
   const p1 = await waitPresence(c1.inbox, (o) => o.includes('player1') && o.includes('player2'));
   const p2 = await waitPresence(c2.inbox, (o) => o.includes('player1') && o.includes('player2'));
@@ -109,10 +109,23 @@ test('未知 token 拒绝', async () => {
 
 test('未知消息类型返回 UNKNOWN_TYPE', async () => {
   const { ws, inbox } = await connect();
-  send(ws, { type: 'auth', data: { username: 'player4', password: '123456' } });
+  send(ws, { type: 'auth', data: { username: 'player4', password: 'local-test-only' } });
   await waitMsg(inbox, 'auth_ok');
   send(ws, { type: 'bogus_type' });
   const m = await waitMsg(inbox, 'error');
   assert.equal(m.data.code, 'UNKNOWN_TYPE');
   ws.close();
+});
+test('退出登录使原 token 失效，登录前不广播在线名册', async () => {
+  const observer=await connect();
+  const user=await connect();
+  send(user.ws,{type:'auth',data:{username:'player1', password:'local-test-only'}});
+  const {token}=(await waitMsg(user.inbox,'auth_ok')).data;
+  await waitMsg(user.inbox,'presence');
+  send(user.ws,{type:'logout'});
+  await waitMsg(user.inbox,'logged_out');
+  send(observer.ws,{type:'auth',data:{token}});
+  assert.equal((await waitMsg(observer.inbox,'error')).data.code,'AUTH_FAIL');
+  assert.equal(observer.inbox.some(m=>m.type==='presence'), false);
+  observer.ws.close();
 });

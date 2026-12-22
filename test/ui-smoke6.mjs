@@ -61,7 +61,7 @@ function waitMsg(inbox, type, ms = 8000) {
 }
 async function wsLogin(name) {
   const c = await wsc();
-  send(c.ws, { type: 'auth', data: { username: name, password: '123456' } });
+  send(c.ws, { type: 'auth', data: { username: name, password: process.env.HX_TEST_PASSWORD } });
   await waitMsg(c.inbox, 'auth_ok');
   send(c.ws, { type: 'leave_room' });
   await sleep(200);
@@ -76,7 +76,7 @@ async function main() {
   await evalJs(c, `location.href = '${APP}'`);
   await sleep(1500);
   // 登录
-  await evalJs(c, `document.getElementById('username').value='player1'; document.getElementById('password').value='123456'; document.getElementById('loginBtn').click(); true`);
+  await evalJs(c, `document.getElementById('username').value='player1'; document.getElementById('password').value=${JSON.stringify(process.env.HX_TEST_PASSWORD)}; document.getElementById('loginBtn').click(); true`);
   await sleep(1200);
   const modeVisible = await evalJs(c, `!document.getElementById('modeView').classList.contains('hidden')`);
   log('✔ 登录后进入模式选择:', modeVisible);

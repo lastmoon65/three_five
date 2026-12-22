@@ -4,12 +4,9 @@
 import WebSocket from 'ws';
 
 const BASE = process.argv[2] || 'ws://12zb315lr1084.vicp.fun/ws';
-const ACCOUNTS = [
-  ['player1', '123456'],
-  ['player2', '123456'],
-  ['player3', '123456'],
-  ['player4', '123456'],
-];
+// Dedicated test accounts only. No credentials in the repository.
+const ACCOUNTS = JSON.parse(process.env.HX_TEST_ACCOUNTS || '[]');
+if (ACCOUNTS.length !== 4) throw new Error('请在 HX_TEST_ACCOUNTS 中设置四组测试账号和密码');
 const T = { wait: 10000, game: 15000 };
 
 function log(...args) { console.log(new Date().toISOString().slice(11, 19), ...args); }

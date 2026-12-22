@@ -1,23 +1,40 @@
-// 固定账户配置（私服）：改这里即可，密码建议上线前修改
-// player1~player5 为测试账号，朋友账号：erxiao / chendao / wangzong / yuyu / jingge / tingjie / caoyi / guoxiang / niebo / zhangdada / shanliangjiejie / xingfu / pingan
-export const ACCOUNTS = [
-  { username: 'player1', password: '123456', nickname: '玩家一' },
-  { username: 'player2', password: '123456', nickname: '玩家二' },
-  { username: 'player3', password: '123456', nickname: '玩家三' },
-  { username: 'player4', password: '123456', nickname: '玩家四' },
-  { username: 'player5', password: '123456', nickname: '测试五' },
-  { username: 'player6', password: '123456', nickname: '测试六' },
-  { username: 'erxiao', password: '123456', nickname: 'erxiao' },
-  { username: 'chendao', password: '123456', nickname: 'chendao' },
-  { username: 'wangzong', password: '123456', nickname: 'wangzong' },
-  { username: 'yuyu', password: '123456', nickname: 'yuyu' },
-  { username: 'jingge', password: '123456', nickname: 'jingge' },
-  { username: 'tingjie', password: '123456', nickname: 'tingjie' },
-  { username: 'caoyi', password: '123456', nickname: 'caoyi' },
-  { username: 'guoxiang', password: '123456', nickname: 'guoxiang' },
-  { username: 'niebo', password: '123456', nickname: 'niebo' },
-  { username: 'zhangdada', password: '123456', nickname: 'zhangdada' },
-  { username: 'shanliangjiejie', password: '123456', nickname: 'shanliangjiejie' },
-  { username: 'xingfu', password: '123456', nickname: 'xingfu' },
-  { username: 'pingan', password: '123456', nickname: 'pingan' },
-];
+import { readFileSync, existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+export function practiceAccounts() {
+  return ['小玩家', '栗子', '阿橘', '小葵'].map((nickname, i) => ({
+    username: 'practice' + i,
+    nickname,
+    password: randomUUID(),
+  }));
+}
+
+// No accounts are bundled with the deployed game. Missing configuration starts a loopback-only practice table.
+export function loadConfig() {
+  const path =
+    process.env.HX_ACCOUNTS || fileURLToPath(new URL('./.local/accounts.json', import.meta.url));
+  if (!process.env.HX_ACCOUNTS && !existsSync(path)) {
+    const accounts = practiceAccounts();
+    return { accounts, practice: true, host: '127.0.0.1' };
+  }
+  const accounts = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+  if (
+    !Array.isArray(accounts) ||
+    accounts.length < 4 ||
+    accounts.some(
+      (a) =>
+        !a ||
+        typeof a.username !== 'string' ||
+        !a.username.trim() ||
+        a.username !== a.username.trim() ||
+        typeof a.password !== 'string' ||
+        !a.password.trim() ||
+        (a.nickname != null && typeof a.nickname !== 'string'),
+    ) ||
+    new Set(accounts.map((a) => a.username)).size !== accounts.length
+  ) {
+    throw new Error('请配置至少四个不重名、密码非空的玩家账号');
+  }
+  return { accounts, host: process.env.HX_HOST || '127.0.0.1', practice: false };
+}

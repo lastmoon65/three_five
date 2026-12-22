@@ -1,0 +1,699 @@
+/* The two layouts share the same server state. Scoped rules preserve the
+   previous grid, including its larger individual hit targets. */
+html[data-layout='stack'] body[data-view='game'] {
+  background: radial-gradient(ellipse at 50% 31%, #186750 0%, #0c4b3e 51%, #063b34 78%, #08332f 100%);
+}
+html[data-layout='stack'] body[data-view='game']::before {
+  opacity: 0.12;
+}
+[data-layout='stack'] body[data-view='game'] #app {
+  position: relative;
+}
+[data-layout='stack'] body[data-view='game'] #mast {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right));
+  top: max(5px, env(safe-area-inset-top));
+  z-index: 2;
+  padding: 0;
+}
+[data-layout='stack'] body[data-view='game'] .wordmark {
+  display: none;
+}
+[data-layout='stack'] body[data-view='game'] #settings {
+  background: #ffffff0a;
+  color: #fff0cf;
+  border-color: #fff0cf33;
+}
+[data-layout='stack'] #gameView {
+  padding-top: 0;
+  gap: 6px;
+}
+[data-layout='stack'] .scorebar {
+  border-radius: 0;
+  min-height: 48px;
+  padding: 4px 10px;
+  margin-right: 52px;
+  background: transparent;
+  border: 0;
+  color: #fff4d8;
+}
+[data-layout='stack'] .score b {
+  font-size: 24px;
+  font-weight: 750;
+}
+[data-layout='stack'] .round {
+  color: #d2e5d9;
+}
+[data-layout='stack'] #ourSide:before {
+  background: #6ee3c3;
+}
+[data-layout='stack'] #theirSide:before {
+  background: #ffac76;
+}
+[data-layout='stack'] #table {
+  --side: clamp(52px, 16.6%, 78px);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  border-block: 1px solid #fae7af26;
+  min-height: 204px;
+}
+[data-layout='stack'] #table:before {
+  inset: 7% 9%;
+  border: 1px solid #f3d38823;
+  outline: 0;
+  border-radius: 50%;
+}
+[data-layout='stack'] #table:after {
+  background: none;
+}
+[data-layout='stack'] .place {
+  background: none;
+  border-color: transparent;
+  padding-inline: 3px;
+  color: #fffaed;
+  font-size: 14px;
+  font-weight: 600;
+}
+[data-layout='stack'] .place small {
+  font-size: 12px;
+}
+[data-layout='stack'] .place.ally small {
+  color: #a9f0db;
+}
+[data-layout='stack'] .place.rival small {
+  color: #ffd3a9;
+}
+[data-layout='stack'] .place .avatar {
+  width: 36px;
+  box-shadow:
+    0 0 0 2px #ffaf7a,
+    0 3px 7px #02272280;
+}
+[data-layout='stack'] .place.ally .avatar {
+  box-shadow:
+    0 0 0 2px #74ddc0,
+    0 3px 7px #02272280;
+}
+[data-layout='stack'] .place.active {
+  background: #032e2999;
+  box-shadow: 0 0 0 1.5px #f9c86c;
+}
+[data-layout='stack'] .place.top,
+[data-layout='stack'] .place.self {
+  padding-inline: 12px;
+}
+[data-layout='stack'] .place.left {
+  left: 1px;
+}
+[data-layout='stack'] .place.right {
+  right: 1px;
+}
+[data-layout='stack'] #showPlays {
+  left: 0;
+  background: transparent;
+  border: 0;
+  color: #fae8bc;
+  font-size: 14px;
+}
+[data-layout='stack'] #trickKind {
+  color: #f0dca9;
+  font-size: 13px;
+  right: 5px;
+}
+[data-layout='stack'] #gCenter {
+  inset-inline: calc(var(--side) + 5px);
+}
+[data-layout='stack'] #gCenter.layout {
+  gap: 6px 10px;
+}
+[data-layout='stack'] #gCenter.intro .crest {
+  color: #ffd77d5e;
+}
+[data-layout='stack'] #gCenter.intro strong {
+  font-size: 17px;
+}
+[data-layout='stack'] #bottomBar {
+  gap: 10px;
+  min-height: 24px;
+}
+[data-layout='stack'] #bottomBar small {
+  color: #c6dbd0;
+}
+[data-layout='stack'] #bottomBar .pips {
+  gap: 8px;
+}
+[data-layout='stack'] #bottomBar .mini {
+  background: none;
+  box-shadow: none;
+  border: none;
+  font:
+    700 16px/1.1 Georgia,
+    serif;
+  padding: 0 1px;
+  color: #fff8e2;
+}
+[data-layout='stack'] #bottomBar .mini.red {
+  color: #ffb3a6;
+}
+[data-layout='stack'] #bottomBar .mini.joker {
+  font: 700 13px/1 system-ui;
+}
+[data-layout='stack'] #dock .status {
+  color: #fff7e1;
+  font-size: 15px;
+  margin: 2px 0 9px;
+  min-height: 28px;
+}
+[data-layout='stack'] #count {
+  color: #ffe29e;
+  font-weight: 600;
+  font-size: 14px;
+}
+[data-layout='stack'] #gButtons {
+  gap: 10px;
+  margin-top: 15px;
+}
+[data-layout='stack'] #gButtons button:not(.primary) {
+  color: #fff6df;
+  border: 1px solid #f9eabe4a;
+  background: #ffffff0d;
+}
+[data-layout='stack'] #gButtons button.primary {
+  background: #ffd06b;
+  box-shadow: 0 3px 0 #ad7226;
+}
+[data-layout='stack'] .wait {
+  color: #b8d8cb;
+}
+[data-layout='stack'] .wait:before {
+  background: #7ccfaf;
+}
+[data-layout='stack'] #gButtons button:disabled {
+  opacity: 0.62;
+}
+[data-layout='stack'] .played {
+  gap: 0;
+  isolation: isolate;
+}
+[data-layout='stack'] .played .pip {
+  width: 46px;
+  height: min(100%, 66px);
+  font-size: min(24px, 44cqh);
+  line-height: 1;
+  box-shadow: 0 2px 4px #0323224a;
+}
+[data-layout='stack'] .played:has(.pip + .pip) .pip {
+  position: relative;
+  width: min(31px, calc((100cqw - 9px) / var(--group)));
+  border-radius: 5px 0 0 5px;
+  font-size: clamp(15px, min(22px, 42cqh, calc(82cqw / var(--group))), 22px);
+  box-shadow: -1px 2px 3px #10302545;
+  background: linear-gradient(100deg, #fffefa 55%, #ebe5d7);
+}
+[data-layout='stack'] .played:has(.pip + .pip) .pip:last-child {
+  width: min(40px, calc((100cqw - 9px) / var(--group) + 9px));
+  border-radius: 5px;
+  background: #fffbed;
+}
+[data-layout='stack'] .played .pip b {
+  letter-spacing: -0.05em;
+}
+[data-layout='stack'] .played:has(.pip + .pip) .pip.more:last-child {
+  font: 700 12px/1 system-ui;
+  background: #002e29;
+  color: #fff;
+}
+[data-layout='stack'] .played:has(.pip + .pip) .pip.joker {
+  font-size: min(16px, 39cqh);
+}
+@container (height < 330px) {
+  [data-layout='stack'] .place {
+    font-size: 12px;
+  }
+  [data-layout='stack'] .place small {
+    font-size: 11px;
+  }
+  [data-layout='stack'] .place .avatar {
+    width: 26px;
+  }
+  [data-layout='stack'] #gCenter.layout {
+    gap: 3px 7px;
+  }
+}
+@container (height < 260px) {
+  [data-layout='stack'] .place.upper .avatar,
+  [data-layout='stack'] .place.lower .avatar {
+    width: 21px;
+  }
+  [data-layout='stack'] .place.upper,
+  [data-layout='stack'] .place.lower {
+    padding-block: 1px;
+    gap: 1px;
+  }
+  [data-layout='stack'] .place small {
+    font-size: 10px;
+  }
+  [data-layout='stack'] #gCenter.layout {
+    gap: 2px 6px;
+  }
+  [data-layout='stack'] #gCenter.intro strong {
+    font-size: 14px;
+  }
+  [data-layout='stack'] #trickKind {
+    font-size: 12px;
+    bottom: 8px;
+  }
+}
+/* Each row has a fixed exposed width. Overhanging paper never takes taps. */
+[data-layout='stack'] #gHand {
+  --height: clamp(74px, 11.2dvh, 106px);
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 13px;
+  padding: 3px 0;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+[data-layout='stack'] #gHand[data-lines='1'] {
+  --height: clamp(88px, 13dvh, 118px);
+}
+[data-layout='stack'] #gHand[data-lines='3'] {
+  --height: clamp(60px, 9dvh, 84px);
+}
+.hand-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+}
+#gameView .hand-row .playing-card {
+  --card-bg: linear-gradient(118deg, #fffefa 14%, #fff9e9 70%, #f1e8d0);
+  --mark: #182a34;
+  --lift: 0px;
+  flex: none;
+  width: var(--step);
+  height: var(--height);
+  border: 0;
+  padding: 0;
+  align-items: flex-start;
+  justify-content: flex-start;
+  background: none;
+  box-shadow: none;
+  border-radius: 8px 0 0 8px;
+  color: var(--mark);
+  z-index: 0;
+  isolation: isolate;
+  touch-action: none;
+  overflow: visible;
+  transform: translateY(var(--lift));
+}
+#gameView .hand-row .playing-card:last-child {
+  width: var(--paper-width);
+  border-radius: 8px;
+}
+#gameView .hand-row .playing-card::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: var(--paper-width);
+  height: 100%;
+  border-radius: 8px;
+  background: var(--card-bg);
+  box-shadow:
+    -1px 0 0 #42372229,
+    -3px 1px 6px #19362b24,
+    0 3px 0 #c3b398;
+}
+#gameView .hand-row .red {
+  --mark: #c02b3b;
+}
+#gameView .hand-row .playing-card.dim {
+  --card-bg: linear-gradient(110deg, #d1d8ce, #b9c6bd);
+  --mark: #4b5c58;
+}
+#gameView .hand-row .playing-card.red.dim {
+  --mark: #8d4750;
+}
+#gameView .hand-row .playing-card[aria-pressed='true'] {
+  --card-bg: linear-gradient(112deg, #ffe8a6, #ffcf5a);
+  --lift: -8px;
+}
+#gameView .hand-row .playing-card[aria-pressed='true']::before {
+  box-shadow:
+    inset 0 0 0 2px #edac38,
+    -2px 1px 5px #2e21073a,
+    0 3px 0 #ae6811;
+}
+#gameView .hand-row .playing-card[aria-pressed='true']::after {
+  content: '✓';
+  width: 16px;
+  height: 16px;
+  line-height: 16px;
+  background: #173e34;
+  color: #ffe198;
+  left: calc(var(--step) / 2 - 8px);
+  bottom: 4px;
+  top: auto;
+  right: auto;
+  pointer-events: none;
+}
+#gameView .hand-row .playing-card .rank,
+#gameView .hand-row .playing-card .suit {
+  position: static;
+  display: block;
+  width: var(--step);
+  flex: none;
+  white-space: nowrap;
+  text-align: center;
+  pointer-events: none;
+  font:
+    800 min(32px, calc(var(--height) * 0.338), calc(var(--step) * 1.02)) / 1 Georgia,
+    serif;
+  letter-spacing: -0.05em;
+}
+#gameView .hand-row .playing-card .rank {
+  margin-top: clamp(3px, calc(var(--height) * 0.056), 7px);
+}
+#gameView .hand-row .playing-card[data-rank='10'] .rank {
+  transform: scaleX(0.91);
+  transform-origin: center;
+  letter-spacing: -0.07em;
+}
+#gameView .hand-row .playing-card .suit {
+  font-size: min(32px, calc(var(--height) * 0.325), calc(var(--step) * 1.05));
+  line-height: 0.98;
+}
+#gameView .hand-row .playing-card .points {
+  font: 800 11px/14px system-ui;
+  color: #76450e;
+  bottom: 5px;
+  left: calc(var(--step) / 2 - 10px);
+  width: 20px;
+  text-align: center;
+  padding: 0;
+  pointer-events: none;
+}
+#gameView .hand-row .playing-card[aria-pressed='true'] .points {
+  visibility: hidden;
+}
+#gameView .hand-row .playing-card.joker .rank {
+  font: 900 min(20px, calc(var(--height) * 0.24)) / 1 system-ui;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  display: flex;
+  align-items: center;
+}
+#gameView .hand-row .playing-card.joker .suit {
+  font-size: min(18px, calc(var(--height) * 0.165));
+}
+#gameView .hand-row .playing-card:focus-visible {
+  outline: 2px solid #e79232;
+  outline-offset: 0;
+}
+#gameView .hand-row .playing-card:not(:disabled):active {
+  filter: brightness(0.95);
+}
+#lens {
+  position: fixed;
+  z-index: 9;
+  pointer-events: none;
+  transform: translateX(-50%);
+  width: 82px;
+  height: 108px;
+  border-radius: 12px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  box-shadow:
+    0 6px 22px #03261f80,
+    0 0 0 2px #f8c45a;
+  font:
+    800 37px/1.05 Georgia,
+    serif;
+  color: #182a34;
+  background: #fffbed;
+}
+#lens.red {
+  color: #c02b3b;
+}
+#lens .points {
+  font: 700 12px/17px system-ui;
+  color: #8a5300;
+}
+#lens .points::after {
+  content: ' 分';
+}
+@media (max-height: 725px) and (orientation: portrait) {
+  [data-layout='stack'] #gHand {
+    --height: clamp(65px, 11.6dvh, 82px);
+    gap: 11px;
+  }
+  [data-layout='stack'] #gHand[data-lines='3'] {
+    --height: 60px;
+  }
+  [data-layout='stack'] #gameView {
+    gap: 3px;
+  }
+  [data-layout='stack'] #dock .status {
+    font-size: 13px;
+    margin: 1px 0 6px;
+    min-height: 24px;
+  }
+  [data-layout='stack'] #gButtons {
+    margin-top: 10px;
+  }
+  [data-layout='stack'] #count {
+    font-size: 12px;
+  }
+  [data-layout='stack'] .score b {
+    font-size: 20px;
+  }
+  [data-layout='stack'] .scorebar {
+    padding: 3px;
+  }
+  [data-layout='stack'] #table {
+    min-height: 184px;
+  }
+}
+@media (max-width: 350px) {
+  [data-layout='stack'] #bottomBar .pips {
+    gap: 5px;
+  }
+  [data-layout='stack'] #bottomBar .mini {
+    font-size: 15px;
+  }
+  [data-layout='stack'] .score::before {
+    display: none;
+  }
+  [data-layout='stack'] .place small {
+    font-size: 10px;
+  }
+  [data-layout='stack'] #showPlays {
+    font-size: 12px;
+  }
+  [data-layout='stack'] #trickKind {
+    font-size: 11px;
+  }
+}
+@media (orientation: landscape) and (min-width: 600px) and (max-height: 560px) {
+  [data-layout='stack'] .scorebar {
+    margin: 0;
+  }
+  [data-layout='stack'] #gHand {
+    --height: clamp(66px, 23dvh, 103px);
+  }
+  [data-layout='stack'] #gHand[data-lines='1'] {
+    --height: clamp(81px, 29dvh, 108px);
+  }
+  [data-layout='stack'] #table {
+    min-height: 194px;
+  }
+  [data-layout='stack'] #dock {
+    min-width: 0;
+  }
+  [data-layout='stack'] #dock .status {
+    font-size: 14px;
+  }
+}
+@media (max-height: 620px) and (orientation: portrait) {
+  #gameView .hand-row .playing-card .points {
+    font-size: 10px;
+    line-height: 12px;
+    bottom: 3px;
+  }
+  #gameView .hand-row .playing-card[aria-pressed='true']::after {
+    width: 13px;
+    height: 13px;
+    line-height: 13px;
+    bottom: 2px;
+    left: calc(var(--step) / 2 - 6.5px);
+  }
+}
+
+/* 同时亮牌和理牌。保持手牌原有触摸范围。 */
+#organize {
+  min-height: 32px;
+  flex: none;
+  padding: 3px 11px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  border-radius: 18px;
+}
+#gMsg {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.2;
+}
+#revealLog:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: safe center;
+  gap: 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-height: 32px;
+  padding: 2px 5px;
+  background: #093c35;
+  color: #ffecb7;
+  border-radius: 10px;
+  border: 1px solid #efd18a55;
+  flex: none;
+}
+.fan-group {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  font-size: 13px;
+}
+.fan-group b {
+  max-width: 4em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  color: #fff;
+}
+.fan-group em {
+  font-style: normal;
+  font-weight: 800;
+  margin-right: 3px;
+}
+#revealLog .mini {
+  background: #fff8e9;
+  color: #10282d;
+  border-radius: 4px;
+  font: bold 15px/1.4 Georgia;
+  padding: 1px 4px;
+}
+#revealLog .mini.red {
+  color: #b12536;
+}
+#review .segmented {
+  grid-template-columns: repeat(4, 1fr);
+}
+#review .segmented button {
+  padding-inline: 2px;
+}
+.turn-arrow {
+  position: absolute;
+  left: -9px;
+  top: calc(50% - 10px);
+  height: 20px;
+  width: 20px;
+  display: grid;
+  place-items: center;
+  background: #ffdc76;
+  color: #573407;
+  border-radius: 50%;
+  font: 900 14px/1 system-ui;
+  box-shadow:
+    0 0 0 2px #684419,
+    0 0 10px #ffd95099;
+  transform: rotate(-90deg);
+  z-index: 5;
+  pointer-events: none;
+}
+.left .turn-arrow {
+  left: auto;
+  right: -8px;
+  transform: rotate(90deg);
+}
+.played.led .pip:first-child {
+  outline: 2px solid #ffd770;
+  outline-offset: 1px;
+}
+.pip.fan-card {
+  position: relative;
+}
+.fan-mark {
+  position: absolute;
+  top: -5px;
+  right: -2px;
+  z-index: 2;
+  background: #783ca8;
+  color: #fff;
+  border-radius: 4px;
+  padding: 1px 2px;
+  font: 800 10px/12px system-ui;
+  box-shadow: 0 0 0 1px #efdaff;
+  white-space: nowrap;
+}
+.playing-card .fan-mark,
+#lens .fan-mark {
+  top: auto;
+  bottom: 3px;
+  left: 2px;
+  right: auto;
+}
+.playing-card.fan-card .points,
+#lens:has(.fan-mark) .points {
+  visibility: hidden;
+}
+#gameView .hand-row .playing-card.fan-card[aria-pressed='true']::after {
+  display: none;
+}
+@media (max-width: 365px), (max-height: 685px) {
+  #organize {
+    min-height: 28px;
+    padding: 1px 8px;
+  }
+  #gMsg,
+  #gameView #count {
+    font-size: 12px;
+  }
+  #gameView #gButtons button:not(.primary) {
+    font-size: 13px;
+  }
+  #revealLog:not([hidden]) {
+    min-height: 26px;
+    gap: 6px;
+    padding: 1px 3px;
+  }
+  #revealLog .mini {
+    font-size: 13px;
+    padding: 0 2px;
+  }
+  .fan-group {
+    gap: 2px;
+    font-size: 12px;
+  }
+  .fan-group b {
+    max-width: 3em;
+  }
+}
+@media (max-height: 650px) {
+  #gameView:has(#revealLog:not([hidden])) #bottomBar {
+    display: none;
+  }
+}

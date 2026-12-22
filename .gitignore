@@ -2,4 +2,8 @@ node_modules/
 *.log
 .DS_Store
 deploy-live/
-logs/
+
+.local/
+.env*
+04-执行记录/**/screenshots/
+04-执行记录/**/data/

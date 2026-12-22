@@ -16,7 +16,7 @@ test('同时亮牌：任意顺序提交、重复提交被拒、全部提交后�
   assert.ok(['bury', 'trick'].includes(g.state().phase), '全部提交后离开亮牌阶段（埋底或兜底自动埋底）');
 });
 
-test('庄家埋底补亮：无人亮牌时可用，基于 23 张手牌（含底牌），庄家方不造反', () => {
+test('庄家埋底补亮：无人亮牌时可用，基于 18 张手牌（含底牌），庄家方不造反', () => {
   const g = new Game(['a', 'b', 'c', 'd']);
   g.startRound();
   const deck = [...g.cardMap.values()];
@@ -38,20 +38,23 @@ test('庄家埋底补亮：无人亮牌时可用，基于 23 张手牌（含底�
   assert.equal(g.powerOf(g.cardById(threes[0].id)), 996);
 });
 
-test('已有人亮牌时，庄家不可埋底补亮', () => {
-  const g = new Game(['a', 'b', 'c', 'd']);
-  g.startRound();
-  const deck = [...g.cardMap.values()];
-  const fives = deck.filter((c) => c.rank === '5');
-  const others = deck.filter((c) => c.rank !== '5');
-  const noPts = deck.filter((c) => c.rank !== '5' && c.points === 0);
-  g.hands[3] = [fives[0], fives[1], fives[2], ...noPts.slice(0, 9)];
-  g.reveal(3, [fives[0].id, fives[1].id, fives[2].id]); // 座位 3 亮五反
-  g.reveal(0, null);
-  g.reveal(1, null);
-  g.reveal(2, null);
-  assert.ok(g.state().effectiveReveal, '有人已亮牌');
-  assert.throws(() => g.buryReveal([fives[0].id, fives[1].id, fives[2].id]), /BAD_PHASE|REVEAL_AFTER_OTHERS/);
+test('闲家先亮五番，庄家拿底后可补三番一次，不影响造反',()=>{
+ const g=new Game([...'甲乙丙丁'],()=>0.1);
+ g.startRound();
+ g.tributePlan='single';
+ const wu=['heart_5','club_5','diamond_5'];
+ const san=['heart_3','club_3','diamond_3'];
+ g.hands[3]=wu.map(id=>g.cardById(id));
+ g.hands[0]=san.slice(0,2).map(id=>g.cardById(id));
+ g.bottom=[g.cardById(san[2])];
+ g.reveal(3,wu);
+ for(const seat of [2,0,1])g.reveal(seat,null);
+ assert.equal(g.phase,'bury');
+ g.buryReveal(san);
+ assert.equal(g.reveals.length,2);
+ assert.equal(g.rebellion,true);
+ assert.equal(g.tributePlan,'none');
+ assert.throws(()=>g.buryReveal(san),/REVEAL_AFTER_OTHERS/);
 });
 
 test('6 人版：庄家埋底补亮可用，造反等级不变', () => {

@@ -1,11 +1,11 @@
 // test/game-net.test.mjs — M3 联网对局契约测试（发牌 + 亮牌）
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { startNetServer } from '../net-server.mjs';
+import { startTestServer } from './fixtures.mjs';
 
 let app, port;
 const sockets = [];
-before(async () => { app = await startNetServer({ port: 0 }); port = app.port; });
+before(async () => { app = await startTestServer({ port: 0 }); port = app.port; });
 after(async () => {
   for (const s of sockets) { try { s.close(); } catch { /* 忽略 */ } }
   await new Promise((r) => setTimeout(r, 150));
@@ -28,7 +28,7 @@ function connect() {
   });
 }
 function send(ws, obj) { ws.send(JSON.stringify(obj)); }
-function waitMsg(inbox, type, timeout = 5000) {
+function waitMsg(inbox, type, timeout = 2500) {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     (function tick() {
@@ -39,7 +39,7 @@ function waitMsg(inbox, type, timeout = 5000) {
     })();
   });
 }
-function waitError(inbox, code, timeout = 12000) {
+function waitError(inbox, code, timeout = 6000) {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     (function tick() {
@@ -50,7 +50,7 @@ function waitError(inbox, code, timeout = 12000) {
     })();
   });
 }
-function waitNewestGame(inbox, checkFn, timeout = 12000) {
+function waitNewestGame(inbox, checkFn, timeout = 6000) {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     (function tick() {
@@ -61,7 +61,7 @@ function waitNewestGame(inbox, checkFn, timeout = 12000) {
     })();
   });
 }
-function waitUntil(inbox, predicate, timeout = 8000) {
+function waitUntil(inbox, predicate, timeout = 3000) {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     (function tick() {
@@ -74,7 +74,7 @@ function waitUntil(inbox, predicate, timeout = 8000) {
 }
 async function login(name) {
   const c = await connect();
-  send(c.ws, { type: 'auth', data: { username: name, password: '123456' } });
+  send(c.ws, { type: 'auth', data: { username: name, password: 'local-test-only' } });
   const ok = await waitMsg(c.inbox, 'auth_ok');
   return { ws: c.ws, inbox: c.inbox, token: ok.data.token, user: ok.data.user.username };
 }
@@ -140,29 +140,28 @@ test('start_game 校验 + 成功发牌 + 手牌隐私', async () => {
   });
 });
 
-test('亮牌：同时提交、重复提交与非法输入', async () => {
+test('同时亮牌：同序号跨席提交、重复与非法输入', async () => {
   const { users } = await setup4();
   await readyAll(users);
   const states = await startGame(users);
-  const me = states[0].me;
-  const meUser = users.find((u) => u.seat === me);
-  const otherUser = users.find((u) => u.seat !== me);
-  // 同时亮牌：非自己座位也可先提交（跳过合法）
-  send(otherUser.ws, { type: 'reveal', data: { cardIds: null } });
-  await waitNewestGame(users[0].inbox, (d) => d.revealDone && d.revealDone[otherUser.seat] === true);
-  // 亮 2 张 -> BAD_REVEAL
-  send(meUser.ws, { type: 'reveal', data: { cardIds: ['a', 'b'] } });
-  await waitError(meUser.inbox, 'BAD_REVEAL');
-  // 亮别人的牌 -> BAD_REVEAL
+  const actor = states[0].revealActor;
+  const actorUser = users.find((u) => u.seat === actor);
+  const otherUser = users.find((u) => u.seat !== actor);
+  const {seq,deal}=states[0];
+  send(otherUser.ws,{type:'reveal',data:{cardIds:null,seq,deal}});
+  await waitNewestGame(otherUser.inbox,d=>d.revealDone[otherUser.seat]);
+  send(otherUser.ws,{type:'reveal',data:{cardIds:null,seq,deal}});
+  await waitError(otherUser.inbox,'BAD_REVEAL');
+  // 行动者亮 2 张 -> BAD_REVEAL
+  send(actorUser.ws, { type: 'reveal', data: { cardIds: ['a', 'b'] } });
+  await waitError(actorUser.inbox, 'BAD_REVEAL');
+  // 行动者亮别人的牌 -> BAD_REVEAL
   const otherHand = states.find((s) => s.me === otherUser.seat).myHand;
-  send(meUser.ws, { type: 'reveal', data: { cardIds: otherHand.slice(0, 3).map((c) => c.id) } });
-  await waitError(meUser.inbox, 'BAD_REVEAL');
-  // 重复提交 -> REVEAL_ALREADY_DONE
-  send(otherUser.ws, { type: 'reveal', data: { cardIds: null } });
-  await waitError(otherUser.inbox, 'BAD_REVEAL'); // 服务端统一 BAD_REVEAL，消息为 REVEAL_ALREADY_DONE
-  // 自己跳过 -> 标记已过
-  send(meUser.ws, { type: 'reveal', data: { cardIds: null } });
-  await waitNewestGame(meUser.inbox, (d) => d.revealDone && d.revealDone[me] === true);
+  send(actorUser.ws, { type: 'reveal', data: { cardIds: otherHand.slice(0, 3).map((c) => c.id) } });
+  await waitError(actorUser.inbox, 'BAD_REVEAL');
+  send(actorUser.ws,{type:'reveal',data:{cardIds:null,seq,deal}});
+  const next=await waitNewestGame(actorUser.inbox,d=>d.revealDone[actor]);
+  assert.equal(next.data.revealDone.filter(Boolean).length,2);
 });
 
 test('全部跳过亮牌后进入埋底阶段', async () => {
@@ -181,38 +180,31 @@ async function skipAllReveals(users) {
   while (guard < 8) {
     const latest = [...users[0].inbox].reverse().find((m) => m.type === 'game_state');
     if (!latest || latest.data.phase !== 'reveal') break;
-    const done = latest.data.revealDone || [];
-    const seat = done.findIndex((v) => !v);
-    if (seat < 0) break;
-    const u = users.find((x) => x.seat === seat);
-    // 同时亮牌：等待该座位尚未提交的最新状态再发跳过
-    const st = await waitNewestGame(u.inbox, (d) => d.phase === 'reveal' && d.revealDone && !d.revealDone[seat] && d.seq >= latest.data.seq, 8000);
+    const actor = latest.data.revealActor;
+    if (actor == null) break;
+    const u = users.find((x) => x.seat === actor);
     send(u.ws, { type: 'reveal', data: { cardIds: null } });
     guard++;
-    const beforeCount = (st.data.revealDone || []).filter(Boolean).length;
-    // 等待提交数增加或离开亮牌阶段
-    await waitNewestGame(users[0].inbox, (d) => d.seq > st.data.seq && (d.phase !== 'reveal' || (d.revealDone || []).filter(Boolean).length > beforeCount), 8000);
+    // 等待最新状态推进（行动者变更或离开亮牌阶段）再继续
+    await waitNewestGame(users[0].inbox, (d) => d.phase !== 'reveal' || d.revealActor !== actor, 3000);
   }
-  await waitNewestGame(users[0].inbox, (d) => d.phase !== 'reveal', 8000);
+  await waitNewestGame(users[0].inbox, (d) => d.phase !== 'reveal', 3000);
 }
 function isMainCard(c) {
   return c.suit === 'heart' || c.suit === 'joker' || (c.suit === 'diamond' && c.rank === '5') || (c.suit === 'spade' && c.rank === 'Q') || c.rank === 'J' || c.rank === '2';
 }
 async function reachBury(users, roomId) {
   await skipAllReveals(users);
-  const st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'tribute' || d.phase === 'bury' || d.phase === 'trick');
-  if (st.data.phase !== 'tribute') return; // 进贡已结束/本副无需进贡
+  const st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'tribute' && d.tributeState);
   const pairs = st.data.tributeState.pairs;
   for (let i = 0; i < pairs.length; i++) {
     const pair = pairs[i];
     const takerUser = users.find((u) => u.seat === pair.taker);
-    const ts = await waitNewestGame(takerUser.inbox, (d) => (d.phase === 'tribute' && d.tributeState && d.tributeState.step === 'take' && d.tributeState.pairIdx === i && d.seq >= st.data.seq) || d.phase === 'bury' || d.phase === 'trick');
-    if (ts.data.phase !== 'tribute') break; // 已被推进（自动/并发处理）
+    const ts = await waitNewestGame(takerUser.inbox, (d) => d.phase === 'tribute' && d.tributeState && d.tributeState.step === 'take' && d.tributeState.pairIdx === i);
     const card = ts.data.myHand.find(isMainCard) || ts.data.myHand[0];
     send(takerUser.ws, { type: 'tribute_take', data: { cardId: card.id } });
-    await waitNewestGame(users[0].inbox, (d) => d.seq > ts.data.seq && (d.phase !== 'tribute' || d.tributeState.pairIdx > i), 8000);
   }
-  await waitNewestGame(users[0].inbox, (d) => d.phase === 'bury' || d.phase === 'trick');
+  await waitNewestGame(users[0].inbox, (d) => d.phase === 'bury');
 }
 
 test('单进贡：自动进贡 -> 退贡 -> 埋底公开（含校验）', async () => {
@@ -286,24 +278,26 @@ async function reachTrick(users) {
   const dst = await waitNewestGame(dealerUser.inbox, (d) => d.phase === 'bury' && d.me === dealer);
   const buryIds = dst.data.myHand.filter((c) => c.points === 0).slice(0, 6).map((c) => c.id);
   send(dealerUser.ws, { type: 'bury', data: { cardIds: buryIds } });
-  await waitNewestGame(users[0].inbox, (d) => d.seq > dst.data.seq && d.phase === 'trick', 8000);
+  await waitNewestGame(users[0].inbox, (d) => d.phase === 'trick');
 }
 
 async function autoPlayToEnd(users) {
   let guard = 0;
   while (guard < 400) {
-    const curState = await waitNewestGame(users[0].inbox, () => true);
-    const cur = curState.data.currentSeat;
+    const cur = (await waitNewestGame(users[0].inbox, () => true)).data.currentSeat;
     const u = users.find((x) => x.seat === cur);
     if (!u) break;
-    const st = await waitNewestGame(u.inbox, (d) => d.currentSeat === cur && d.seq >= curState.data.seq);
+    const st = await waitNewestGame(u.inbox, (d) => d.currentSeat === cur);
     if (st.data.phase !== 'trick' || !st.data.legalPlays || !st.data.legalPlays.length) break;
     const before = (st.data.trick ? st.data.trick.plays.length : 0) + ':' + st.data.currentSeat;
     send(u.ws, { type: 'play', data: { cardIds: st.data.legalPlays[0].cardIds } });
     guard++;
-    await waitNewestGame(users[0].inbox, (d) => d.seq > st.data.seq && (d.phase !== 'trick' || ((d.trick ? d.trick.plays.length : 0) + ':' + d.currentSeat) !== before), 8000);
+    await waitNewestGame(users[0].inbox, (d) => {
+      const now = (d.trick ? d.trick.plays.length : 0) + ':' + d.currentSeat;
+      return d.phase !== 'trick' || now !== before;
+    }, 3000);
   }
-  return (await waitNewestGame(users[0].inbox, (d) => d.phase === 'round_end', 15000)).data;
+  return (await waitNewestGame(users[0].inbox, (d) => d.phase === 'round_end', 8000)).data;
 }
 
 test('game_state seq 单调递增（快照防乱序）', async () => {
@@ -353,7 +347,7 @@ test('打牌校验：越权/手牌外/非法跟牌被拒', async () => {
 });
 
 test('心跳：客户端自动回 pong，连接保持', async () => {
-  const hb = await startNetServer({ port: 0, heartbeatMs: 60 });
+  const hb = await startTestServer({ port: 0, heartbeatMs: 60 });
   try {
     const ws = new WebSocket(`ws://127.0.0.1:${hb.port}/ws`);
     await new Promise((res, rej) => { ws.addEventListener('open', res); ws.addEventListener('error', rej); });
@@ -400,8 +394,7 @@ test('对局中断线：行动者离线等待，重连后继续', async () => {
   await readyAll(users);
   await startGame(users);
   const st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'reveal');
-  const done = st.data.revealDone || [];
-  const actor = done.findIndex((v) => !v);
+  const actor = st.data.revealActor;
   const actorUser = users.find((u) => u.seat === actor);
   const other = users.find((u) => u.seat !== actor);
   const beforeSeq = [...other.inbox].reverse().find((x) => x.type === 'game_state').data.seq;
@@ -418,7 +411,7 @@ test('对局中断线：行动者离线等待，重连后继续', async () => {
   assert.equal(gs.data.seats[actor].connected, true);
   // 重连者继续行动
   send(r.ws, { type: 'reveal', data: { cardIds: null } });
-  const next = await waitNewestGame(other.inbox, (d) => d.revealDone && d.revealDone[actor] === true);
+  const next = await waitNewestGame(other.inbox, (d) => d.revealActor != null && d.revealActor !== actor);
   assert.ok(next.data.seq > beforeSeq, '重连后 seq 必须继续递增');
   r.ws.close();
 });
@@ -428,12 +421,11 @@ test('对局中顶号：新连接接管席位且拿到快照', async () => {
   await readyAll(users);
   await startGame(users);
   const st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'reveal');
-  const done = st.data.revealDone || [];
-  const actor = done.findIndex((v) => !v);
+  const actor = st.data.revealActor;
   const actorUser = users.find((u) => u.seat === actor);
   // 同账号再次登录（顶号）
   const r = await connect();
-  send(r.ws, { type: 'auth', data: { username: actorUser.user, password: '123456' } });
+  send(r.ws, { type: 'auth', data: { username: actorUser.user, password: 'local-test-only' } });
   await waitMsg(r.inbox, 'auth_ok');
   // 旧连接被踢
   await waitMsg(actorUser.inbox, 'kicked');
@@ -450,6 +442,7 @@ async function round2ToEnd(users) {
   const st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'tribute' || d.phase === 'bury' || d.phase === 'trick');
   if (st.data.phase === 'tribute') {
     await reachBury(users, null);
+    await reachTrick(users);
   } else if (st.data.phase === 'bury') {
     const dealer = st.data.dealerIndex;
     const dealerUser = users.find((u) => u.seat === dealer);
@@ -481,4 +474,30 @@ test('端到端验收：连续两副完整对局，轮庄与进贡衔接正确',
   assert.equal(end2.phase, 'round_end');
   assert.equal(end2.roundNo, 2);
   assert.equal(end2.scores[0] + end2.scores[1], 100);
+});
+test('开局锁座，准备、离开和新加入不能改变牌局；房主可解散', async () => {
+  const { users,roomId }=await setup4();
+  await readyAll(users);
+  await startGame(users);
+  const extra=await login('player5');
+  for (const [u,type] of [[users[1],'ready'],[users[2],'leave_room'],[extra,'join_room']]) {
+    send(u.ws,{type,data:{roomId}});
+    await waitError(u.inbox,'ROOM_NOT_WAITING');
+  }
+  assert.ok(users.every(u=>u.inbox.filter(m=>m.type==='game_state').length===1));
+  send(users[0].ws,{type:'leave_room'});
+  for(const u of users) assert.equal((await waitMsg(u.inbox,'room_dissolved')).data.roomId,roomId);
+});
+
+test('客户端携带旧 seq 不推进状态，使用最新 seq 仍可继续', async () => {
+  const {users}=await setup4();
+  await readyAll(users);
+  const [state]=await startGame(users);
+  const u=users[state.revealActor];
+  send(u.ws,{type:'reveal',data:{seq:state.seq-1,cardIds:null}});
+  await waitError(u.inbox,'STALE_STATE');
+  send(u.ws,{type:'reveal',data:{seq:state.seq,cardIds:null}});
+  const next=await waitNewestGame(u.inbox,d=>d.seq>state.seq);
+  assert.equal(next.data.revealStep,2);
+  assert.equal(next.data.seq,state.seq+1);
 });

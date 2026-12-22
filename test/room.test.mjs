@@ -1,11 +1,11 @@
 // test/room.test.mjs — M2 房间契约测试
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { startNetServer } from '../net-server.mjs';
+import { startTestServer } from './fixtures.mjs';
 
 let app, port;
 const sockets = [];
-before(async () => { app = await startNetServer({ port: 0 }); port = app.port; });
+before(async () => { app = await startTestServer({ port: 0 }); port = app.port; });
 after(async () => {
   for (const s of sockets) { try { s.close(); } catch { /* 忽略 */ } }
   await new Promise((r) => setTimeout(r, 150));
@@ -53,16 +53,16 @@ function waitUntil(inbox, predicate, timeout = 2500) {
 
 async function login(name) {
   const c = await connect();
-  send(c.ws, { type: 'auth', data: { username: name, password: '123456' } });
+  send(c.ws, { type: 'auth', data: { username: name, password: 'local-test-only' } });
   const ok = await waitMsg(c.inbox, 'auth_ok');
   return { ws: c.ws, inbox: c.inbox, token: ok.data.token, user: ok.data.user.username };
 }
 
-test('建房返回 4 位房号与房主席位', async () => {
+test('建房返回 6 位房号与房主席位', async () => {
   const u = await login('player1');
   send(u.ws, { type: 'create_room' });
   const m = await waitMsg(u.inbox, 'room_updated');
-  assert.match(m.data.roomId, /^\d{4}$/);
+  assert.match(m.data.roomId, /^\d{6}$/);
   assert.equal(m.data.phase, 'waiting');
   assert.equal(m.data.hostSeatId, 0);
   assert.equal(m.data.seats[0].userId, 'player1');
@@ -125,6 +125,7 @@ test('非房主离开后席位释放', async () => {
   send(b.ws, { type: 'leave_room' });
   const ma = await waitUntil(a.inbox, (m) => m.type === 'room_updated' && m.data.seats.filter(Boolean).length === 1);
   assert.equal(ma.data.seats[1], null);
+  assert.equal((await waitMsg(b.inbox,'room_left')).data.roomId,created.data.roomId);
 });
 
 test('房主离开：全员收到 room_dissolved', async () => {
@@ -137,7 +138,7 @@ test('房主离开：全员收到 room_dissolved', async () => {
   send(a.ws, { type: 'leave_room' });
   const ma = await waitMsg(a.inbox, 'room_dissolved');
   const mb = await waitMsg(b.inbox, 'room_dissolved');
-  assert.ok(ma.data.reason.startsWith('HOST_LEFT'), '房主退出解散，原因带操作者：' + ma.data.reason);
+  assert.equal(ma.data.reason, 'HOST_LEFT');
   assert.equal(mb.data.roomId, created.data.roomId);
 });
 

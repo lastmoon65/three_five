@@ -19,7 +19,7 @@ function setDealer(g, seat) {
   g.currentSeat = seat;
 }
 
-function allRevealSkip(g) { for (let i = 0; i < 4; i++) g.reveal(i, null); }
+function allRevealSkip(g) { for (let i = 0; i < 4; i++) g.reveal(null); }
 
 function setHand(g, seat, ids) { g.hands[seat] = ids.map(id => g.cardById(id)); }
 
@@ -88,7 +88,7 @@ test('亮五反：三张5 亮出后 power 998（方块5 保持 1000）（§4.2/�
   setHand(g, 0, ['heart_5', 'spade_5', 'diamond_5', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4', 'spade_3']);
   const opts = g.legalReveals();
   assert.ok(opts.some(o => o.level === 'wu'));
-  g.reveal(0, ['heart_5', 'spade_5', 'diamond_5']);
+  g.reveal(['heart_5', 'spade_5', 'diamond_5']);
   assert.equal(g.state().effectiveReveal.level, 'wu');
   assert.equal(g.powerOf(g.cardById('heart_5')), 998);
   assert.equal(g.powerOf(g.cardById('spade_5')), 998);
@@ -99,30 +99,31 @@ test('亮三反：三张3 亮出后 power 996（§4.2）', () => {
   const g = craft();
   setDealer(g, 0);
   setHand(g, 0, ['heart_3', 'spade_3', 'club_3', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4', 'spade_5']);
-  g.reveal(0, ['heart_3', 'spade_3', 'club_3']);
+  g.reveal(['heart_3', 'spade_3', 'club_3']);
   assert.equal(g.state().effectiveReveal.level, 'san');
   assert.equal(g.powerOf(g.cardById('heart_3')), 996);
 });
 
-test('五反可覆盖先亮的三反；同级别后亮无效（§4.3）', () => {
+test('五番三番独立生效，已亮实体牌不可重复使用', () => {
   const g = craft();
   setDealer(g, 0);
   setHand(g, 0, ['heart_3', 'spade_3', 'club_3', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4', 'spade_5']);
   setHand(g, 3, ['heart_5', 'spade_5', 'club_5', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4', 'spade_3']);
-  g.reveal(0, ['heart_3', 'spade_3', 'club_3']); // 座位0 先亮三反
-  g.reveal(3, ['heart_5', 'spade_5', 'club_5']); // 座位3 后亮五反 -> 覆盖
+  g.reveal(['heart_3', 'spade_3', 'club_3']); // 座位0 先亮三反
+  g.reveal(['heart_5', 'spade_5', 'club_5']); // 座位3 后亮五番
   assert.equal(g.state().effectiveReveal.level, 'wu');
   assert.equal(g.state().effectiveReveal.seat, 3);
   setHand(g, 2, ['heart_5', 'club_5', 'diamond_5', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4', 'spade_3']);
-  assert.throws(() => g.reveal(2, ['heart_5', 'club_5', 'diamond_5']), /REVEAL_WU_TAKEN/);
+  assert.throws(() => g.reveal(['heart_5', 'club_5', 'diamond_5']), /REVEAL_ALREADY_USED/);
+  assert.equal(g.revealed.get('heart_3'),996);
 });
 
 test('亮牌非法输入：非 3/5、张数不对都报错（§4.2）', () => {
   const g = craft();
   setDealer(g, 0);
   setHand(g, 0, ['heart_4', 'spade_4', 'club_4', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'diamond_4', 'spade_5']);
-  assert.throws(() => g.reveal(0, ['heart_4', 'spade_4', 'club_4']), /REVEAL_RANK_35/);
-  assert.throws(() => g.reveal(0, ['heart_5', 'spade_5']), /REVEAL_NEED_3/);
+  assert.throws(() => g.reveal(['heart_4', 'spade_4', 'club_4']), /REVEAL_RANK_35/);
+  assert.throws(() => g.reveal(['heart_5', 'spade_5']), /REVEAL_NEED_3/);
 });
 
 test('造反：闲家亮番成功 -> 本副取消进贡（§4.4）', () => {
@@ -132,10 +133,10 @@ test('造反：闲家亮番成功 -> 本副取消进贡（§4.4）', () => {
   g.startRound();
   assert.equal(g.state().tributePlan, 'double');
   setHand(g, 3, ['heart_5', 'spade_5', 'club_5', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4', 'spade_3']);
-  g.reveal(0, null); // 座位0（庄家）跳过
-  g.reveal(3, ['heart_5', 'spade_5', 'club_5']); // 座位3（闲家）亮五反
-  g.reveal(1, null);
-  g.reveal(2, null);
+  g.reveal(null); // 座位0（庄家）跳过
+  g.reveal(['heart_5', 'spade_5', 'club_5']); // 座位3（闲家）亮五反
+  g.reveal(null);
+  g.reveal(null);
   const s = g.state();
   assert.equal(s.rebellion, true);
   assert.equal(s.tributePlan, 'none');
@@ -148,10 +149,10 @@ test('庄家方亮番不造反（§4.5）', () => {
   g.result = { tribute: 'single', newDealerIndex: 0, streak: 0 };
   g.startRound();
   setHand(g, 0, ['heart_5', 'spade_5', 'club_5', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4', 'spade_3']);
-  g.reveal(0, ['heart_5', 'spade_5', 'club_5']);
-  g.reveal(1, null);
-  g.reveal(2, null);
-  g.reveal(3, null);
+  g.reveal(['heart_5', 'spade_5', 'club_5']);
+  g.reveal(null);
+  g.reveal(null);
+  g.reveal(null);
   assert.equal(g.state().rebellion, false);
   assert.equal(g.state().phase, 'tribute');
 });
@@ -236,6 +237,8 @@ test('埋底兜底：庄家分牌≥7 自动扣最小分值 6 张，底牌分归
   g.bottom = ['spade_A', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4'].map(id => g.cardById(id));
   const before = g.state().scores.slice();
   g.enterBury();
+  assert.ok(g.awaitAutoBury);
+  g.finishAutoBury();
   const s = g.state();
   assert.equal(s.buriedBy, 'auto');
   assert.ok(s.autoBury);
@@ -379,28 +382,26 @@ test('真杠领出：可被更大真杠压，跟杠可选', () => {
   assert.equal(g.state().trick.winnerSeat, 3); // KKKK > 7777
 });
 
-test('四清领出：其余家垫出 4 张（优先高分），领出者赢', () => {
+test('四清领出：人人跟四张，分牌优先，再主牌、再副牌，整杠仅限无分时替代', () => {
   const g = craft();
   startTrickAt(g, 0, [
-    ['spade_4', 'club_4', 'diamond_4', 'heart_4', 'spade_5', 'spade_6', 'spade_7', 'spade_8', 'spade_9', 'spade_10', 'spade_K', 'club_3'],
-    ['heart_3', 'spade_3', 'club_3', 'diamond_3', 'heart_4', 'spade_6', 'club_6', 'diamond_6', 'heart_7', 'spade_7', 'club_7', 'diamond_7'],
-    ['spade_2', 'club_2', 'diamond_2', 'club_A', 'diamond_8', 'diamond_4', 'club_9', 'club_8', 'club_7', 'club_6', 'club_4', 'club_3'],
-    ['heart_10', 'spade_5', 'club_A', 'diamond_A', 'diamond_3', 'club_9', 'club_8', 'club_7', 'club_6', 'club_2', 'club_4', 'club_3'],
+    ['spade_4','club_4','diamond_4','heart_4','club_9','club_6','diamond_8','spade_9'],
+    ['spade_Q','club_7','diamond_7','spade_7','heart_2','heart_3','heart_8','heart_9'],
+    ['heart_A','spade_A','diamond_A','club_A','heart_6','heart_7','spade_8','club_8'],
+    ['club_5','heart_J','diamond_J','spade_J','club_J','heart_Q','club_3','spade_3'],
   ]);
-  g.play(['spade_4', 'club_4', 'diamond_4', 'heart_4']); // 领出 4444 四清
-  assert.equal(g.state().trick.dimension, 'four_clear');
-  // 座位3 有 2 张分牌（heart_10、spade_5）：必须垫 4 张且包含全部分牌
-  assert.throws(() => g.play(['heart_10']), /ILLEGAL_RESPONSE/);
-  assert.throws(() => g.play(['heart_10', 'spade_5']), /ILLEGAL_RESPONSE/, '不足 4 张被拒');
-  g.play(['heart_10', 'spade_5', 'club_A', 'diamond_A']);
-  // 座位2 无分牌：仍须垫 4 张
-  g.play(['spade_2', 'club_2', 'diamond_2', 'club_A']);
-  // 座位1 无分牌：仍须垫 4 张
-  g.play(['heart_3', 'spade_3', 'club_3', 'diamond_3']);
-  const s = g.state();
-  assert.equal(s.trick.winnerSeat, 0);
-  assert.equal(s.trick.pointsWon, 15);
-  assert.equal(s.scores[0], 15);
+  g.play(g.handIds(0).slice(0,4));
+  assert.equal(g.trick.dimension, 'four_clear');
+  assert.equal(g.playHints().count, 4);
+  for (const bad of [[],['club_5'], ['heart_J','diamond_J','spade_J','club_J'],['club_5','heart_J','club_3','spade_3']])
+    assert.throws(() => g.play(bad), /ILLEGAL_RESPONSE/);
+  g.play(['club_5','heart_J','diamond_J','spade_J']);
+  assert.ok(g.responseLegal(['heart_A','heart_6','heart_7','spade_8']));
+  g.play(['heart_A','spade_A','diamond_A','club_A']);
+  g.play(['spade_Q','club_7','diamond_7','spade_7']);
+  assert.equal(g.trick.winnerSeat,0);
+  assert.equal(g.trick.pointsWon,5);
+  assert.deepEqual(g.state().handCounts,[4,4,4,4]);
 });
 
 test('4444 用于压真杠时只按真杠处理，不触发四清（§3.3）', () => {
@@ -537,5 +538,5 @@ test('亮牌必须出自本人手牌（联网防作弊）', () => {
   setDealer(g, 0);
   setHand(g, 0, ['spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_5', 'spade_4', 'spade_3', 'club_A', 'club_K']);
   setHand(g, 1, ['heart_5', 'spade_5', 'club_5', 'heart_A', 'heart_K', 'heart_Q', 'heart_10', 'heart_9', 'heart_8', 'heart_7', 'heart_6', 'heart_4']);
-  assert.throws(() => g.reveal(0, ['heart_5', 'spade_5', 'club_5']), /CARD_NOT_IN_HAND/);
+  assert.throws(() => g.reveal(['heart_5', 'spade_5', 'club_5']), /CARD_NOT_IN_HAND/);
 });
