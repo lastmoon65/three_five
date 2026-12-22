@@ -41,7 +41,7 @@ for (const size of [4, 6]) {
     ]) {
       const ids = keys.map(id);
       const before = g.state();
-      assert.throws(() => g.play(ids), /THROW_NOT_BIGGEST/);
+      assert.equal(g.leadLegal(ids).reason, 'THROW_NOT_BIGGEST');
       assert.deepEqual(g.state(), before);
       assert.ok(
         !g.legalPlays().some((p) => p.cardIds.length === 2 && ids.every((k) => p.cardIds.includes(k))),
@@ -122,15 +122,52 @@ test('闲家先亮三番，庄家后亮五番，不覆盖免贡资格和牌力',
   const g = new Game([...'甲乙丙丁'], () => 0.01);
   g.startRound();
   g.tributePlan = 'double';
-  for (const i of [1, 0]) {
-    const ids = ['spade', 'club', 'heart'].map((s) => s + '_' + (i ? '3' : '5'));
-    g.hands[i] = ids.map((id) => g.cardById(id));
-    g.reveal(i, ids);
+  const ids = (i) => ['spade', 'club', 'heart'].map((s) => s + '_' + (i ? '3' : '5'));
+  const rest = [...g.cardMap.values()].filter((c) => ![...ids(0), ...ids(1)].includes(c.id));
+  for (let i = 0; i < 4; i++) {
+    const triple = i < 2 ? ids(i).map((id) => g.cardById(id)) : [];
+    g.hands[i] = triple.concat(rest.splice(0, 12 - triple.length));
   }
-  g.reveal(2, null);
-  g.reveal(3, null);
+  g.bottom = rest;
+  for (const i of [1, 0, 2, 3]) g.reveal(i, i < 2 ? ids(i) : null);
   assert.equal(g.rebellionLevel, 1);
   assert.equal(g.tributePlan, 'none');
   assert.equal(g.revealed.get('spade_3'), 996);
   assert.equal(g.revealed.get('spade_5'), 998);
+});
+
+for (const count of [4, 6]) {
+  for (const fake of [false,true]) {
+    test(count+' 人 · '+(fake?'真杠压假杠':'真杠对压')+'，A 最大，2 小于 3',()=>{
+      const g=new (count===4?Game:Game6)([...'甲乙丙丁戊己'],()=>0.1);
+      g.startRound();
+      const card=(s,r)=>g.cardById(s+'_'+r+(count===6?'_0':''));
+      const kong=r=>['spade','heart','club','diamond'].map(s=>card(s,r));
+      const first=fake?[card('spade','Q'),...kong('8').slice(0,3)]:kong('2');
+      const sets=[first,...(fake?[kong('2')]:[]),kong('3'),kong('A')];
+      const plays=sets.map((cards,i)=>({seat:i,cardIds:cards.map(c=>c.id)}));
+      assert.equal(g.resolveKong(plays.slice(0,fake?3:2)),fake?2:1);
+      assert.equal(g.resolveKong(plays),fake?3:2);
+      assert.ok(g.powerOf(card('heart','2'))>g.powerOf(card('heart','A')));
+    });
+  }
+}
+test('六人单贡被免后，拿底不足六张无分牌须恢复原进贡档与庄位',()=>{
+ const g=new Game6([...'甲乙丙丁戊己'],()=>0.01);
+ g.startRound();
+ g.scores=[120,80];g.dealerIndex=1;g.finishRound();g.nextRound();
+ const all=[...g.cardMap.values()];
+ const points=all.filter(c=>c.points);
+ const rest=all.filter(c=>!c.points);
+ g.hands[0]=points.splice(0,17);
+ g.bottom=[points.shift(),...rest.filter(c=>c.rank!=='3').slice(0,5)];
+ const deck=[...rest,...points].filter(c=>!g.bottom.includes(c)).sort((a,b)=>Number(b.rank==='3')-Number(a.rank==='3'));
+ for(let i=1;i<6;i++)g.hands[i]=deck.splice(0,17);
+ g.reveal(1,g.legalReveals(1).find(o=>o.level==='san').cardIds);
+ for(const i of [0,2,3,4,5])g.reveal(i,null);
+ assert.deepEqual([g.phase,g.roundNo,g.dealerIndex,g.previousDealerIndex,g.redealCount,g.tributePlan],['reveal',2,0,1,1,'single']);
+ assert.equal(g.rebellionLevel,0);
+ assert.ok(g.revealDone.every(b=>!b));
+ for(let i=0;i<6;i++)g.reveal(i,null);
+ assert.deepEqual(g.tributeState.pairs,[{giver:1,taker:2}]);
 });

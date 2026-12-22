@@ -161,7 +161,7 @@ test('三贡仅一人亮不免贡，连续两次重发仍为同副，清除旧�
     assert.equal(g.revealIdx, 0);
   }
 });
-test('收贡者全分牌不触发重发，给牌方两张并列最高无分牌仍可选', () => {
+test('收贡者全分牌不触发重发，给牌方两张并列最高无分牌自动取首张', () => {
   const g = nextDeal(160);
   scoringOnly(g, 1);
   const jokers = ['joker_big_0', 'joker_big_1'];
@@ -169,19 +169,13 @@ test('收贡者全分牌不触发重发，给牌方两张并列最高无分牌�
   skipSix(g);
   assert.equal(g.phase, 'tribute');
   assert.equal(g.redealCount, 0);
-  assert.deepEqual(
-    g
-      .legalTributeGives(0)
-      .map((c) => c.id)
-      .sort(),
-    jokers,
-  );
-  assert.throws(() => g.tributeGive(), /TRIBUTE_GIVE_NEED_CHOICE/);
-  g.tributeGive(jokers[1]);
-  assert.equal(g.lastGive.cardId, jokers[1]);
+  const first = g.handIds(0).find(id => jokers.includes(id));
+  assert.deepEqual(g.legalTributeGives(0).map(c => c.id), [first]);
+  g.tributeGive();
+  assert.equal(g.lastGive.cardId, first);
   assert.equal(g.currentSeat, 1);
   assert.deepEqual(
     g.legalTributeTakes(1).map((c) => c.id),
-    [jokers[1]],
+    [first],
   );
 });

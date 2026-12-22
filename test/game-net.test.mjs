@@ -271,8 +271,7 @@ test('双进贡：两轮进贡退贡后进入埋底', async () => {
 // ---------- M5 打牌 + 健壮性 ----------
 async function reachTrick(users) {
   await skipAllReveals(users);
-  let st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'bury' || d.phase === 'trick');
-  if (st.data.phase === 'trick') return; // 兜底自动埋底
+  const st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'bury');
   const dealer = st.data.dealerIndex;
   const dealerUser = users.find((u) => u.seat === dealer);
   const dst = await waitNewestGame(dealerUser.inbox, (d) => d.phase === 'bury' && d.me === dealer);

@@ -12,7 +12,7 @@
 //   换庄：原庄家逆时针下家；(dealer+5)%6。连庄满 3 副：逆时针最近队友 (dealer+4)%6。
 
 import {
-  resetReveals, revealChoices, submitReveal, supplement, checkThrow, leadChoices, basePower,
+  highestTribute, resetReveals, revealChoices, submitReveal, supplement, checkThrow, commitLead, leadChoices, basePower,
   isChangZhu,
   isMain,
   followSuit,
@@ -127,8 +127,10 @@ export class Game6 {
       this.roundNo++;
       this.tributePlan = this.result ? this.result.tribute : 'none';
       this.redealCount = 0;
+      this.originalTributePlan = this.tributePlan;
     } else {
-      this.redealCount = (this.redealCount || 0) + 1;
+      this.redealCount++;
+      this.tributePlan = this.originalTributePlan;
     }
     const deck = shuffle([...this.cardMap.values()], this.rng);
     this.hands = [];
@@ -222,12 +224,8 @@ export class Game6 {
   }
 
   legalTributeGives(seat) {
-    const hand = this.hands[seat] || [];
-    const nonPoints = hand.filter((c) => c.points === 0);
-    if (nonPoints.length === 0) return [];
-    let max = this.powerOf(nonPoints[0]);
-    for (const c of nonPoints) if (this.powerOf(c) > max) max = this.powerOf(c);
-    return nonPoints.filter((c) => this.powerOf(c) === max);
+    const best = highestTribute(this, seat, true);
+    return best ? [best] : [];
   }
 
   tributeGive(cardId) {
@@ -236,20 +234,12 @@ export class Game6 {
     if (st.step !== 'give') throw new Error('NOT_GIVE_STEP');
     const p = st.pairs[st.pairIdx];
     if (this.currentSeat !== p.giver) throw new Error('NOT_YOUR_TURN');
-    const legal = this.legalTributeGives(p.giver);
-    if (legal.length === 0) throw new Error('TRIBUTE_NO_NON_POINT');
-    let best;
-    if (cardId != null && cardId !== '') {
-      best = legal.find((c) => c.id === cardId);
-      if (!best) throw new Error('TRIBUTE_GIVE_NOT_MAX_NON_POINT');
-    } else if (legal.length === 1) {
-      best = legal[0];
-    } else {
-      throw new Error('TRIBUTE_GIVE_NEED_CHOICE');
-    }
+    const [best] = this.legalTributeGives(p.giver);
+    if (!best) throw new Error('TRIBUTE_NO_NON_POINT');
+    if (cardId != null && cardId !== best.id) throw new Error('TRIBUTE_GIVE_NOT_MAX_NON_POINT');
     this.hands[p.giver] = this.hands[p.giver].filter((c) => c.id !== best.id);
     this.hands[p.taker].push(best);
-    this.tributed.add(best.id); // 仅标记进贡所得
+    this.tributed.add(best.id);
     this.lastGive = { from: p.giver, to: p.taker, cardId: best.id };
     st.step = 'take';
     this.currentSeat = p.taker;
@@ -421,7 +411,7 @@ export class Game6 {
     return false;
   }
 
-  legalPlays() {
+  legalPlays({ includeThrows = true } = {}) {
     if (this.phase !== 'trick' || !this.trick) return [];
     const t = this.trick;
     const seat = this.currentSeat;
@@ -452,7 +442,7 @@ export class Game6 {
           if (dim) out.push({ cardIds: four.map((c) => c.id), dimension: dim });
         }
       }
-      return leadChoices(this,out);
+      return leadChoices(this,out,includeThrows);
     }
     const dim = t.dimension;
     const out = [];
@@ -517,6 +507,7 @@ export class Game6 {
     return {
       leaderSeat: t.leaderSeat,
       dimension: t.dimension,
+      throwFailed: !!t.throwFailed,
       plays: t.plays.map((p) => ({ seat: p.seat, cardIds: p.cardIds.slice() })),
       winnerSeat: t.winnerSeat,
       pointsWon: t.pointsWon || 0,
@@ -528,6 +519,7 @@ export class Game6 {
     return {
       leaderSeat: t.leaderSeat,
       dimension: t.dimension,
+      throwFailed: !!t.throwFailed,
       plays: t.plays.map((p) => ({
         seat: p.seat,
         cardIds: p.cardIds.slice(),
@@ -540,19 +532,15 @@ export class Game6 {
 
   play(cardIds) {
     if (this.phase !== 'trick' || !this.trick) throw new Error('BAD_PHASE');
-    if (this.trick.plays.length === N) {
-      this.trick = { leaderSeat: this.currentSeat, dimension: null, plays: [], winnerSeat: null, pointsWon: 0 };
-    }
+    const newTrick = this.trick.plays.length === N;
     const seat = this.currentSeat;
     if(!Array.isArray(cardIds))throw new Error('BAD_PLAY');
-    const ids = cardIds.slice();
+    let ids = cardIds.slice();
     if (!ids.length || new Set(ids).size !== ids.length) throw new Error('请重新选择要出的牌');
     const handSet = new Set(this.handIds(seat));
     for (const id of ids) if (!handSet.has(id)) throw new Error('CARD_NOT_IN_HAND');
-    if (this.trick.plays.length === 0) {
-      const r = this.leadLegal(ids);
-      if (!r.ok) throw new Error(r.reason || 'BAD_LEAD');
-      this.trick.dimension = r.dimension;
+    if (newTrick || this.trick.plays.length === 0) {
+      ids = commitLead(this, ids, newTrick);
     } else if (!this.responseLegal(ids)) {
       throw new Error('ILLEGAL_RESPONSE');
     }

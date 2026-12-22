@@ -23,7 +23,6 @@ test('500 副固定种子混合打法，每墩等张，动作可执行，牌与�
         const pool = game.handMain(game.currentSeat);
         game.tributeTake((pool[0] || game.hands[game.currentSeat][0]).id);
       }
-      if(game.awaitAutoBury)game.finishAutoBury();
       if (game.phase === 'bury') {
         const candidates = game.hands[game.currentSeat].filter((c) => !c.points);
         const keepFour = candidates.filter((c) => c.rank === '4').length === 4;

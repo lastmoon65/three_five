@@ -176,9 +176,7 @@ export async function startNetServer(options = {}) {
   }
   function advanceTribute(g) {
     if (g.phase !== 'tribute' || g.tributeState?.step !== 'give') return;
-    if (!g.legalTributeGives) return g.tributeGive();
-    const choices = g.legalTributeGives(g.currentSeat);
-    if (choices.length === 1) g.tributeGive(choices[0].id);
+    g.tributeGive();
   }
   function dealKey(g) {
     return g.roundNo + '.' + (g.redealCount || 0);
@@ -196,10 +194,6 @@ export async function startNetServer(options = {}) {
     });
     const publicTrick = (t) =>
       t && { ...t, plays: t.plays.map((p) => ({ ...p, cards: p.cards.map(publicCard) })) };
-    const giveOptions =
-      s.phase === 'tribute' && s.tributeState.step === 'give' && s.currentSeat === seatIdx
-        ? g.legalTributeGives(seatIdx).map((c) => c.id)
-        : [];
     let takeOptions = [];
     if (
       s.phase === 'tribute' &&
@@ -223,7 +217,7 @@ export async function startNetServer(options = {}) {
     let legalPlays = [];
     const kongPlays = [];
     if (s.phase === 'trick' && s.currentSeat === seatIdx) {
-      legalPlays = g.legalPlays();
+      legalPlays = g.legalPlays({ includeThrows: false });
       playHints = g.playHints(legalPlays);
       const seen = new Set();
       for (const p of legalPlays) {
@@ -297,10 +291,8 @@ export async function startNetServer(options = {}) {
       deal: dealKey(g),
       revealDone: g.revealDone.slice(),
       tributeOutcome: g.tributeOutcome,
-      awaitAutoBury: !!g.awaitAutoBury,
       rebellionLevel: g.rebellionLevel,
       redealCount: s.redealCount || 0,
-      giveOptions,
       phase: s.phase,
       roundNo: s.roundNo,
       dealerIndex: s.dealerIndex,
@@ -642,7 +634,7 @@ export async function startNetServer(options = {}) {
         }
         const g = room.game;
         if (g.phase === 'bury') {
-          if (d.extra === false || (d.cardIds == null && !(g.awaitAutoBury && d.extra))) {
+          if (d.extra === false || d.cardIds == null) {
             err(ws, 'BAD_PHASE', '初次亮牌已结束');
             return;
           }
@@ -651,8 +643,7 @@ export async function startNetServer(options = {}) {
             return;
           }
           try {
-            if (g.awaitAutoBury && d.extra && d.cardIds === null) g.finishAutoBury();
-            else g.buryReveal(d.cardIds);
+            g.buryReveal(d.cardIds);
           } catch (e) {
             err(ws, 'BAD_REVEAL', e.message);
             return;
@@ -685,23 +676,7 @@ export async function startNetServer(options = {}) {
         return;
       }
       if (msg.type === 'tribute_give') {
-        const room = activeRoom,
-          g = room?.game;
-        if (room?.mode !== 'p6' || g?.phase !== 'tribute' || g.tributeState.step !== 'give') {
-          err(ws, 'BAD_PHASE', '当前不是进贡阶段');
-          return;
-        }
-        if (room.seats[g.currentSeat].username !== username) {
-          err(ws, 'NOT_YOUR_TURN', '还没有轮到你进贡');
-          return;
-        }
-        try {
-          g.tributeGive(d.cardId);
-        } catch (e) {
-          err(ws, 'BAD_GIVE', e.message);
-          return;
-        }
-        broadcastGameState(room);
+        err(ws, 'BAD_PHASE', '进贡由系统自动完成');
         return;
       }
       if (msg.type === 'tribute_take') {
@@ -786,8 +761,7 @@ export async function startNetServer(options = {}) {
             ws,
             'BAD_PLAY',
             {
-              THROW_NOT_BIGGEST: '别家有更大的牌，请重新选择',
-              THROW_NOT_TOP: '请从本门最大的牌开始甩',
+              BAD_LEAD: '请选择同门牌或完整牌型',
               ILLEGAL_RESPONSE: '请按领出牌型跟牌',
             }[e.message] || e.message,
           );

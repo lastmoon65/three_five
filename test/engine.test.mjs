@@ -1,4 +1,4 @@
-// test/engine.test.mjs — 《红心对决》规则引擎测试（对应规则 V8.3）
+// test/engine.test.mjs — 《红心对决》规则引擎测试（对应规则 V10）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, createDeck, basePower } from '../game/game.mjs';
@@ -36,14 +36,14 @@ function startTrickAt(g, leader, handsByIds) {
 
 function stateJson(g) { return JSON.stringify(g.state()); }
 
-// ---------- 牌具与牌力（§2） ----------
+// ---------- 牌具与牌力（§3） ----------
 test('牌组 54 张且无重复', () => {
   const deck = createDeck();
   assert.equal(deck.length, 54);
   assert.equal(new Set(deck.map(c => c.id)).size, 54);
 });
 
-test('牌力表关键点（§2.4）', () => {
+test('牌力表关键点（§3）', () => {
   assert.equal(basePower('diamond', '5'), 1000);
   assert.equal(basePower('joker', 'big'), 799);
   assert.equal(basePower('joker', 'small'), 798);
@@ -60,7 +60,7 @@ test('牌力表关键点（§2.4）', () => {
   assert.equal(basePower('spade', '5'), 105);
 });
 
-test('分牌分值总和 100（§1.3）', () => {
+test('分牌分值总和 100（§11）', () => {
   const deck = createDeck();
   const total = deck.reduce((s, c) => s + c.points, 0);
   assert.equal(total, 100);
@@ -71,8 +71,8 @@ test('分牌分值总和 100（§1.3）', () => {
   }
 });
 
-// ---------- 发牌（§1.1） ----------
-test('发牌：每人 12、底牌 6、无重复（§1.1）', () => {
+// ---------- 发牌（§4） ----------
+test('发牌：每人 12、底牌 6、无重复（§4）', () => {
   const g = craft();
   const s = g.state();
   assert.deepEqual(s.handCounts, [12, 12, 12, 12]);
@@ -81,8 +81,8 @@ test('发牌：每人 12、底牌 6、无重复（§1.1）', () => {
   assert.equal(new Set(all.map(c => c.id)).size, 54);
 });
 
-// ---------- 亮牌（§4） ----------
-test('亮五反：三张5 亮出后 power 998（方块5 保持 1000）（§4.2/§2.5）', () => {
+// ---------- 亮牌（§5） ----------
+test('亮五反：三张5 亮出后 power 998（方块5 保持 1000）（§5/§3）', () => {
   const g = craft();
   setDealer(g, 0);
   setHand(g, 0, ['heart_5', 'spade_5', 'diamond_5', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4', 'spade_3']);
@@ -95,7 +95,7 @@ test('亮五反：三张5 亮出后 power 998（方块5 保持 1000）（§4.2/�
   assert.equal(g.powerOf(g.cardById('diamond_5')), 1000);
 });
 
-test('亮三反：三张3 亮出后 power 996（§4.2）', () => {
+test('亮三反：三张3 亮出后 power 996（§5）', () => {
   const g = craft();
   setDealer(g, 0);
   setHand(g, 0, ['heart_3', 'spade_3', 'club_3', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4', 'spade_5']);
@@ -118,7 +118,7 @@ test('五番三番独立生效，已亮实体牌不可重复使用', () => {
   assert.equal(g.revealed.get('heart_3'),996);
 });
 
-test('亮牌非法输入：非 3/5、张数不对都报错（§4.2）', () => {
+test('亮牌非法输入：非 3/5、张数不对都报错（§5）', () => {
   const g = craft();
   setDealer(g, 0);
   setHand(g, 0, ['heart_4', 'spade_4', 'club_4', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'diamond_4', 'spade_5']);
@@ -126,7 +126,7 @@ test('亮牌非法输入：非 3/5、张数不对都报错（§4.2）', () => {
   assert.throws(() => g.reveal(['heart_5', 'spade_5']), /REVEAL_NEED_3/);
 });
 
-test('造反：闲家亮番成功 -> 本副取消进贡（§4.4）', () => {
+test('造反：闲家亮番成功 -> 本副取消进贡（§5）', () => {
   const g = craft();
   setDealer(g, 0);
   g.result = { tribute: 'double', newDealerIndex: 0, streak: 0 };
@@ -143,7 +143,7 @@ test('造反：闲家亮番成功 -> 本副取消进贡（§4.4）', () => {
   assert.equal(s.phase, 'bury');
 });
 
-test('庄家方亮番不造反（§4.5）', () => {
+test('庄家方亮番不造反（§5）', () => {
   const g = craft();
   setDealer(g, 0);
   g.result = { tribute: 'single', newDealerIndex: 0, streak: 0 };
@@ -156,8 +156,8 @@ test('庄家方亮番不造反（§4.5）', () => {
   assert.equal(g.state().rebellion, false);
   assert.equal(g.state().phase, 'tribute');
 });
-// ---------- 进贡退贡（§5） ----------
-test('单进贡：进最大牌、退任意主牌、手牌守恒（§5.2）', () => {
+// ---------- 进贡退贡（§6） ----------
+test('单进贡：进最大牌、退任意主牌、手牌守恒（§6）', () => {
   const g = craft();
   g.dealerIndex = 0;
   g.tributePlan = 'single';
@@ -183,7 +183,7 @@ test('单进贡：进最大牌、退任意主牌、手牌守恒（§5.2）', () 
   assert.ok(g.hands[0].includes(g.cardById('heart_Q')));
 });
 
-test('退贡无主牌时允许退任意牌（§5.2 兜底）', () => {
+test('退贡无主牌时允许退任意牌（§6 兜底）', () => {
   const g = craft();
   g.dealerIndex = 0;
   g.tributePlan = 'single';
@@ -200,8 +200,8 @@ test('退贡无主牌时允许退任意牌（§5.2 兜底）', () => {
   assert.equal(g.state().phase, 'bury');
 });
 
-// ---------- 埋底（§6） ----------
-test('埋底：选 6 张无分牌，公开，手牌回到 12（§6）', () => {
+// ---------- 埋底（§7） ----------
+test('埋底：选 6 张无分牌，公开，手牌回到 12（§7）', () => {
   const g = craft();
   setDealer(g, 0);
   setHand(g, 0, ['heart_A', 'heart_K', 'heart_Q', 'heart_10', 'heart_9', 'heart_8', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7']);
@@ -218,7 +218,7 @@ test('埋底：选 6 张无分牌，公开，手牌回到 12（§6）', () => {
   assert.equal(s.hands[0].length, 12);
 });
 
-test('埋底：含分牌报错（§6.2）', () => {
+test('埋底：含分牌报错（§7）', () => {
   const g = craft();
   setDealer(g, 0);
   setHand(g, 0, ['heart_5', 'heart_K', 'heart_Q', 'heart_10', 'heart_9', 'heart_8', 'spade_A', 'spade_K', 'spade_10', 'spade_9', 'spade_8', 'spade_7']);
@@ -230,25 +230,27 @@ test('埋底：含分牌报错（§6.2）', () => {
   assert.throws(() => g.bury(ids), /BURY_NO_POINTS/);
 });
 
-test('埋底兜底：庄家分牌≥7 自动扣最小分值 6 张，底牌分归庄家方（§6.3）', () => {
+test('四人拿到底后即使有全部 12 张分牌，也由庄家手动扣回 6 张无分牌', () => {
   const g = craft();
-  g.dealerIndex = 0;
-  setHand(g, 0, ['heart_5', 'spade_5', 'club_5', 'diamond_10', 'heart_10', 'spade_10', 'club_10', 'spade_K', 'heart_3', 'spade_3', 'club_3', 'diamond_3']);
-  g.bottom = ['spade_A', 'spade_9', 'spade_8', 'spade_7', 'spade_6', 'spade_4'].map(id => g.cardById(id));
-  const before = g.state().scores.slice();
-  g.enterBury();
-  assert.ok(g.awaitAutoBury);
-  g.finishAutoBury();
-  const s = g.state();
-  assert.equal(s.buriedBy, 'auto');
-  assert.ok(s.autoBury);
-  assert.equal(s.bottom.length, 6);
-  assert.equal(s.hands[0].length, 12);
-  assert.equal(s.phase, 'trick');
-  assert.equal(s.scores[0], before[0] + s.autoBury.points);
+  setDealer(g,0);
+  const all = [...g.cardMap.values()];
+  g.hands[0] = all.filter(c=>c.points);
+  const rest=all.filter(c=>!c.points);
+  g.bottom=rest.splice(0,6);
+  for(let i=1;i<4;i++)g.hands[i]=rest.splice(0,12);
+  const ids=g.bottom.map(c=>c.id);
+  for(let i=0;i<4;i++)g.reveal(i,null);
+  assert.equal(g.phase,'bury');
+  assert.equal(g.hands[0].length,18);
+  assert.equal(g.redealCount,0);
+  g.bury(ids);
+  assert.equal(g.buriedBy,'manual');
+  assert.equal(g.phase,'trick');
+  assert.equal(g.hands[0].length,12);
+  assert.deepEqual(g.scores,[0,0]);
 });
 
-// ---------- 打牌：单牌维度（§3.2/§3.3） ----------
+// ---------- 打牌：单牌维度（§8） ----------
 test('单牌跟牌：有同花色必须跟，无同花色可毙或垫', () => {
   const g = craft();
   startTrickAt(g, 0, [
@@ -289,7 +291,7 @@ test('领出常主（王）：其余玩家须跟主牌，无主牌可垫', () =>
   assert.equal(g.state().trick.winnerSeat, 0); // 大王 799 最大
 });
 
-test('同牌力先出者为大（副J 598 并列，§2.1/§3.2）', () => {
+test('同牌力先出者为大（副J 598 并列，§3/§8）', () => {
   const g = craft();
   startTrickAt(g, 0, [
     ['spade_Q', 'spade_2', 'spade_4', 'spade_5', 'spade_6', 'spade_7', 'spade_8', 'spade_9', 'spade_10', 'spade_K', 'spade_A', 'club_3'],
@@ -303,7 +305,7 @@ test('同牌力先出者为大（副J 598 并列，§2.1/§3.2）', () => {
   g.play(['heart_4']); // 座位1 出主牌
   assert.equal(g.state().trick.winnerSeat, 3); // 先出者为大
 });
-// ---------- 打牌：甩牌维度（§3.2/§3.3） ----------
+// ---------- 打牌：甩牌维度（§9） ----------
 test('花色甩：必须是同花色前 N 张', () => {
   const g = craft();
   startTrickAt(g, 0, [
@@ -312,7 +314,7 @@ test('花色甩：必须是同花色前 N 张', () => {
     ['heart_2', 'heart_K', 'heart_Q', 'heart_10', 'heart_9', 'heart_8', 'heart_7', 'heart_6', 'heart_5', 'heart_4', 'heart_3', 'diamond_3'],
     ['spade_Q', 'diamond_4', 'club_A', 'club_K', 'club_10', 'club_9', 'club_8', 'club_7', 'club_6', 'club_5', 'club_4', 'diamond_A'],
   ]);
-  assert.throws(() => g.play(['spade_A', 'spade_10']), /THROW_NOT_TOP/); // 手中有黑桃K 未甩
+  assert.equal(g.leadLegal(['spade_A', 'spade_10']).reason, 'THROW_NOT_TOP'); // 手中有黑桃K 未甩
   g.play(['spade_A', 'spade_K']);
   // 座位3 无黑桃（黑桃Q 是常主不算黑桃花色，diamond_4 是方块）-> 垫
   g.play(['club_A', 'club_K']);
@@ -331,7 +333,7 @@ test('主牌甩：常主按整体牌力前 N 张', () => {
     ['heart_2', 'heart_K', 'heart_Q', 'heart_10', 'heart_9', 'heart_8', 'heart_7', 'heart_6', 'heart_5', 'heart_4', 'heart_3', 'diamond_3'],
     ['spade_4', 'diamond_3', 'club_A', 'club_K', 'club_10', 'club_9', 'club_8', 'club_7', 'club_6', 'club_5', 'club_4', 'diamond_A'],
   ]);
-  assert.throws(() => g.play(['joker_big', 'joker_small']), /THROW_NOT_TOP/); // 方块5 更大未甩
+  assert.equal(g.leadLegal(['joker_big', 'joker_small']).reason, 'THROW_NOT_TOP'); // 方块5 更大未甩
   g.play(['diamond_5', 'joker_big']);
   // 座位3 无主牌 -> 垫两张副牌
   g.play(['club_A', 'club_K']);
@@ -342,7 +344,7 @@ test('主牌甩：常主按整体牌力前 N 张', () => {
   assert.equal(g.state().trick.winnerSeat, 0);
 });
 
-// ---------- 打牌：假杠 / 真杠 / 四清（§3.2/§3.3） ----------
+// ---------- 打牌：假杠 / 真杠 / 四清（§10） ----------
 test('假杠领出与响应（副牌优先，真杠可压）', () => {
   const g = craft();
   startTrickAt(g, 0, [
@@ -404,7 +406,7 @@ test('四清领出：人人跟四张，分牌优先，再主牌、再副牌，�
   assert.deepEqual(g.state().handCounts,[4,4,4,4]);
 });
 
-test('4444 用于压真杠时只按真杠处理，不触发四清（§3.3）', () => {
+test('4444 用于压真杠时只按真杠处理，不触发四清（§10）', () => {
   const g = craft();
   startTrickAt(g, 0, [
     ['spade_7', 'club_7', 'diamond_7', 'heart_7', 'spade_5', 'spade_6', 'spade_8', 'spade_9', 'spade_10', 'spade_K', 'spade_A', 'club_3'],
@@ -420,8 +422,8 @@ test('4444 用于压真杠时只按真杠处理，不触发四清（§3.3）', (
   assert.equal(g.state().trick.pointsWon, 0);
 });
 
-// ---------- 结算与轮庄（§8） ----------
-test('结算阈值：39 守庄 / 40 换庄 / 60 单进贡 / 80 双进贡（§5.1/§8.2）', () => {
+// ---------- 结算与轮庄（§12） ----------
+test('结算阈值：39 守庄 / 40 换庄 / 60 单进贡 / 80 双进贡（§12）', () => {
   const cases = [
     { x: 39, stay: true, tribute: 'none', newDealer: 0 },
     { x: 40, stay: false, tribute: 'none', newDealer: 3 },
@@ -444,7 +446,7 @@ test('结算阈值：39 守庄 / 40 换庄 / 60 单进贡 / 80 双进贡（§5.1
   }
 });
 
-test('连庄满 3 副由队友接任（§8.3）', () => {
+test('连庄满 3 副由队友接任（§12）', () => {
   const g = craft();
   g.dealerIndex = 0;
   g.streak = 2;
@@ -458,7 +460,7 @@ test('连庄满 3 副由队友接任（§8.3）', () => {
   assert.equal(g.state().dealerIndex, 2);
 });
 
-test('换庄由原庄家下家（逆时针）接庄，且进贡计划带入下一副（§8.2/§5.1）', () => {
+test('换庄由原庄家下家（逆时针）接庄，且进贡计划带入下一副（§12）', () => {
   const g = craft();
   g.dealerIndex = 1;
   g.streak = 0;
@@ -510,7 +512,7 @@ test('出牌不在手牌中报错（领出也校验）', () => {
   assert.equal(stateJson(g), before);
 });
 
-test('阶段流转：发牌→亮牌→进贡→埋底→打牌→结算→下一副（§7）', () => {
+test('阶段流转：发牌→亮牌→进贡→埋底→打牌→结算→下一副（§14）', () => {
   const g = craft();
   assert.equal(g.state().phase, 'reveal');
   allRevealSkip(g);

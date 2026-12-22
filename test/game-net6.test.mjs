@@ -141,29 +141,12 @@ function tributeTakeCandidate(hand) {
   return nonScoring[0] || hand[0];
 }
 
-async function maybeGiveTribute(users) {
-  const latest = [...users[0].inbox].reverse().find((m) => m.type === 'game_state');
-  if (!latest || latest.data.phase !== 'tribute') return;
-  if (latest.data.tributeState && latest.data.tributeState.step === 'give') {
-    const giver = users.find((u) => u.seat === latest.data.currentSeat);
-    const gs = await waitNewestGame(giver.inbox, (d) => d.phase === 'tribute' && d.tributeState && d.tributeState.step === 'give');
-    const opt = (gs.data.giveOptions && gs.data.giveOptions[0]) || null;
-    if (opt) send(giver.ws, { type: 'tribute_give', data: { cardId: opt } });
-    await waitNewestGame(users[0].inbox, (d) => d.phase !== 'tribute' || (d.tributeState && d.tributeState.step === 'take'), 5000);
-  }
-}
-
 async function finishTributeIfAny(users) {
-  await maybeGiveTribute(users);
   let guard = 0;
   while (guard < 8) {
     const st = [...users[0].inbox].reverse().find((m) => m.type === 'game_state').data;
     if (st.phase !== 'tribute') break;
-    if (st.tributeState && st.tributeState.step === 'give') {
-      await maybeGiveTribute(users);
-      guard++;
-      continue;
-    }
+    assert.equal(st.tributeState.step, 'take');
     if (st.tributeState && st.tributeState.step === 'take') {
       const takerUser = users.find((u) => u.seat === st.currentSeat);
       const ts = await waitNewestGame(takerUser.inbox, (d) => d.phase === 'tribute' && d.tributeState && d.tributeState.step === 'take');
@@ -252,7 +235,7 @@ test('单进贡：配对为庄家→顺时针下家；牌面仅双方可见；�
   const st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'tribute' || d.phase === 'bury' || d.phase === 'reveal');
   if (st.data.phase === 'reveal') return; // 极端重开，本用例跳过可见性断言（仍不失败整个套件结构）
   if (st.data.phase === 'tribute') {
-    await maybeGiveTribute(users);
+    assert.equal(st.data.tributeState.step,'take');
     const give = await waitNewestGame(users[0].inbox, (d) => d.phase === 'tribute' && d.lastGive && d.tributeState && d.tributeState.step === 'take');
     const { from, to } = give.data.lastGive;
     assert.equal(to, (from + 1) % 6);

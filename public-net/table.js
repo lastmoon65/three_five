@@ -181,7 +181,7 @@ function drawTable(g) {
   center.className = active ? 'layout' + (won ? ' won' : '') : 'intro';
   $('showPlays').hidden = !active && !g.bottom.length;
   $('trickKind').textContent = active
-    ? (won ? '上墩 · ' : '') + kinds[trick.dimension]
+    ? (won ? '上墩 · ' : '') + (trick.throwFailed ? '甩败转单张' : kinds[trick.dimension])
     : g.seats.length + ' 人桌';
   if (active) {
     for (const [index, pl] of trick.plays.entries()) {
@@ -364,17 +364,23 @@ export function tableController(send) {
       plays = g.legalPlays;
     const bury = mine && phase === 'bury',
       take = mine && phase === 'tribute';
-    const give = take && g.tributeState.step === 'give';
     const play = mine && phase === 'trick';
     const max = bury ? 6 : take ? 1 : hints?.count || g.myHand.length;
-    const chosen = plays.find((p) => same(p.cardIds, picked));
+    const leading = play && hints?.dimension === 'lead';
+    const suit = (c) => (c.power >= 200 ? 'main' : c.suit);
+    const selectedSuits = new Set(g.myHand.filter((c) => picked.includes(c.id)).map(suit));
+    const canThrow = leading && picked.length >= 2 && selectedSuits.size === 1;
+    // 完整杠、四清优先。普通甩牌只校验同门，牌力在确认后由服务端判断。
+    const chosen = plays.find((p) => same(p.cardIds, picked)) ||
+      (canThrow ? { cardIds: picked, dimension: 'throw' } : null);
     const shortcuts = play ? g.kongPlays : [];
     const options = plays.filter((p) => picked.every((id) => p.cardIds.includes(id)));
     function canPick(c) {
       if (organizing) return true;
       if (picked.includes(c.id)) return true;
-      if (bury) return !g.awaitAutoBury && c.points === 0 && picked.length < 6;
-      if (take) return (give ? g.giveOptions : g.takeOptions).includes(c.id);
+      if (bury) return c.points === 0 && picked.length < 6;
+      if (take) return g.takeOptions.includes(c.id);
+      if (leading && selectedSuits.size === 1 && selectedSuits.has(suit(c))) return true;
       if (play) return (max === 1 ? plays : options).some((p) => p.cardIds.includes(c.id));
       return false;
     }
@@ -474,16 +480,6 @@ export function tableController(send) {
         ? `等待 ${current.nickname} ${phaseName(g)}`
         : `${current.nickname} 已离线，等待重连`;
       $('gButtons').append(el('div', 'wait', current.connected ? '轮到其他玩家' : '牌局等待中'));
-    } else if (bury && g.awaitAutoBury) {
-      msg = '已拿底 · 补亮后自动埋底';
-      action('skipExtra', '不补亮', () => send('reveal', { deal: g.deal, extra: true, cardIds: null }));
-      for (const opt of g.revealOptions)
-        action(
-          'extra' + opt.level,
-          opt.level === 'wu' ? '补五番' : '补三番',
-          () => send('reveal', { deal: g.deal, extra: true, cardIds: opt.cardIds }),
-          true,
-        );
     } else if (phase === 'reveal') {
       msg = g.revealOptions.length ? '同时亮牌 · 请选择' : '没有可亮的三番或五番';
       action(
@@ -502,7 +498,7 @@ export function tableController(send) {
     } else {
       const valid = play ? !!chosen : picked.length === max;
       if (bury) msg = g.revealOptions.length ? '已拿底 · 可先补亮' : '已拿底 · 选 6 张无分牌';
-      if (take) msg = give ? '选 1 张同大无分牌进贡' : '选择 1 张亮起的牌退贡';
+      if (take) msg = '已自动进贡 · 选一张牌退贡';
       if (play)
         msg =
           hints?.dimension === 'lead'
@@ -511,7 +507,10 @@ export function tableController(send) {
               ? '跟四清 · 分牌优先，无分可用整杠'
               : '请跟 ' + max + ' 张 · ' + kinds[hints?.dimension];
       if (play && chosen && hints?.dimension === 'lead')
-        msg = '已选' + kinds[chosen.dimension] + ' · 确认后出牌';
+        msg = chosen.dimension === 'throw'
+          ? '甩牌失败将单出所选最小牌'
+          : '已选' + kinds[chosen.dimension] + ' · 确认后出牌';
+      if (leading && picked.length > 1 && !chosen) msg = '请选齐四张组成杠或四清';
       count.textContent = `已选 ${picked.length}${play && !hints?.count ? '' : ' / ' + max}`;
       action(
         'clearPick',
@@ -547,19 +546,21 @@ export function tableController(send) {
           : '出牌'
         : bury
           ? '确认埋底'
-          : give
-            ? '确认进贡'
-            : '确认退贡';
+          : '确认退贡';
       action(
         'confirmAction',
         caption,
         () => {
-          if (take) send(give ? 'tribute_give' : 'tribute_take', { cardId: picked[0] });
+          if (take) send('tribute_take', { cardId: picked[0] });
           else send(bury ? 'bury' : 'play', { cardIds: [...picked] });
         },
         true,
         !valid,
       );
+    }
+    if (!g.paused && phase === 'trick' && g.trick?.throwFailed && g.trick.plays.length === 1) {
+      const c = g.trick.plays[0].cards[0];
+      msg = '甩牌失败 · 单出 ' + (symbols[c.suit] || '') + rank(c) + (mine ? ' · 跟 1 张' : '');
     }
     $('gMsg').textContent = msg;
   }

@@ -1,5 +1,7 @@
 # 《红心对决》二期接口契约（6 人两副牌增量）
 
+> 历史设计记录。当前玩法与验收以 [统一规则 V10](../../红心对决-核心玩法规则V10.md) 为准。
+
 - 版本：v2.0（2026-08-03）
 - 基线：一期实际实现协议（auth / create_room / join_room / ready / start_game / reveal / tribute_take / bury / play / next_round / leave_room / swap_seats；全量 game_state + seq 快照）。
 - 说明：只列二期新增与改动；未列出的消息/字段与一期完全一致。

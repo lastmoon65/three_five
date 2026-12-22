@@ -17,8 +17,7 @@ const FILES = [
   'public-net/game.css', 'public-net/stack.css',
   'public-net/hand.js', 'public-net/table.js', 'public-net/motion.js',
   'public-net/dealer.svg', 'public-net/heart.svg',
-  '红心对决-核心玩法规则V8.md',
-  '红心对决-六人两副牌玩法规则V9.md',
+  '红心对决-核心玩法规则V10.md',
 ];
 
 if (!existsSync(dest)) { console.error('找不到 deploy-live 目录，请在项目根目录执行'); process.exit(1); }

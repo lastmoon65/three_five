@@ -38,14 +38,7 @@ export function fillPracticeTable(port, roomId, accounts) {
         () => {
           const seq = s.seq;
           if (s.phase === 'reveal') send('reveal', { cardIds: null, seq, deal: s.deal });
-          if (s.phase === 'tribute') {
-            const give = s.tributeState.step === 'give';
-            send(give ? 'tribute_give' : 'tribute_take', {
-              cardId: (give ? s.giveOptions : s.takeOptions)[0],
-              seq,
-            });
-          }
-          if (s.awaitAutoBury) return send('reveal', { deal: s.deal, extra: true, cardIds: null, seq });
+          if (s.phase === 'tribute') send('tribute_take', { cardId: s.takeOptions[0], seq });
           if (s.phase === 'bury')
             send('bury', {
               cardIds: s.myHand

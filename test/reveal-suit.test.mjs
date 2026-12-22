@@ -1,4 +1,4 @@
-// test/reveal-suit.test.mjs — 亮番后的花色归属（规则 V8.3 §4.2：亮出后本副视为主牌）
+// test/reveal-suit.test.mjs — 亮番后的花色归属（规则 V10 §5：亮出后本副视为主牌）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../game/game.mjs';

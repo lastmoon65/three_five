@@ -170,16 +170,16 @@ test('进贡不得为分牌：最大牌为方块5 时改出最大非分牌', () 
   assert.ok(g.hands[1].some((c) => c.id === 'joker_big_0'));
 });
 
-test('进贡并列最大非分牌时由进贡者任选', () => {
+test('并列最大无分牌自动取原手牌首张，不能指定第二张', () => {
   const g = craft(5);
   setDealer(g, 0);
   g.tributePlan = 'single';
-  fillHand(g, 0, ['heart_J_0', 'heart_J_1', 'club_3_0', 'club_4_0', 'club_6_0', 'club_7_0', 'club_8_0', 'club_9_0', 'spade_3_0', 'spade_4_0', 'spade_6_0', 'spade_7_0', 'spade_8_0', 'spade_9_0', 'diamond_3_0', 'diamond_4_0', 'diamond_6_0']);
+  fillHand(g, 0, ['heart_J_1', 'heart_J_0', 'club_3_0', 'club_4_0', 'club_6_0', 'club_7_0', 'club_8_0', 'club_9_0', 'spade_3_0', 'spade_4_0', 'spade_6_0', 'spade_7_0', 'spade_8_0', 'spade_9_0', 'diamond_3_0', 'diamond_4_0', 'diamond_6_0']);
   allRevealSkip(g);
   const legal = g.legalTributeGives(0).map((c) => c.id).sort();
-  assert.deepEqual(legal, ['heart_J_0', 'heart_J_1']);
-  assert.throws(() => g.tributeGive(), /TRIBUTE_GIVE_NEED_CHOICE/);
-  g.tributeGive('heart_J_1');
+  assert.deepEqual(legal, ['heart_J_1']);
+  assert.throws(() => g.tributeGive('heart_J_0'), /TRIBUTE_GIVE_NOT_MAX_NON_POINT/);
+  g.tributeGive();
   assert.equal(g.lastGive.cardId, 'heart_J_1');
 });
 
@@ -376,7 +376,7 @@ test('四清必须是四个花色的 4；未凑齐四门按真杠；跟牌固定
   assert.equal(g.trick.plays[1].cardIds.length, 4);
 });
 
-test('恰好 4 张甩牌在六人合法；甩牌失败保留手牌和行动权', () => {
+test('恰好 4 张甩牌在六人合法；甩牌失败强制单出所选最小牌', () => {
   const g = craft(15);
   setDealer(g, 0);
   skipToTrick(g);
@@ -396,9 +396,11 @@ test('恰好 4 张甩牌在六人合法；甩牌失败保留手牌和行动权',
   setHand(g2, 0, clubsTop.concat(clubsLow).concat(['spade_6_0', 'spade_7_0', 'diamond_6_0', 'diamond_7_0', 'heart_8_0', 'heart_9_0', 'heart_7_0', 'spade_8_0', 'diamond_8_0']));
   for (const s of [1, 2, 3, 4, 5]) fillHand(g2, s, ['spade_9_0'], 13);
   g2.startTrick(0);
-  const before=g2.state();
-  assert.throws(()=>g2.play(clubsLow),/THROW_NOT_TOP/);
-  assert.deepEqual(g2.state(),before);
+  assert.equal(g2.leadLegal(clubsLow).reason, 'THROW_NOT_TOP');
+  g2.play(clubsLow);
+  assert.deepEqual(g2.trick.plays[0].cardIds, ['club_3_0']);
+  assert.equal(g2.trick.dimension, 'single');
+  assert.equal(g2.currentSeat, 5);
 });
 
 test('本副交换所得的牌不得组成真杠、假杠或四清', () => {

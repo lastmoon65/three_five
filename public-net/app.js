@@ -22,13 +22,14 @@ let ws,
   room,
   demo = false,
   seq = 0,
+  dealKey,
   token = store.get('hx_token');
 let pending,
   requestTimer,
   reconnect,
   noticeTimer,
   retries = 0;
-const gameActions = new Set(['reveal', 'tribute_give', 'tribute_take', 'bury', 'play', 'next_round']);
+const gameActions = new Set(['reveal', 'tribute_take', 'bury', 'play', 'next_round']);
 let mode;
 function setMode(next) {
   mode = next === 'p6' ? 'p6' : 'p4';
@@ -82,6 +83,7 @@ function resetTable() {
   $('confirmSheet').close();
   $('tableInfo').textContent = '';
   room = null;
+  dealKey = null;
   seq = 0;
   table.clear();
   $('joinRoomInput').value = '';
@@ -207,7 +209,12 @@ function handle({ type, data: d = {} }) {
     if (d.roomId !== room?.roomId || d.seq <= seq || d.seats[d.me]?.userId !== user?.username) return;
     seq = d.seq;
     const resume = ['login', 'resume'].includes(pending);
-    if (!(pending === 'reveal' && d.phase === 'reveal' && !d.revealDone[d.me])) busy(null);
+    // 同一手牌里，其他人的亮牌广播不能提前解除防重。重发后旧请求已结束。
+    const nextDeal = [d.roomId, d.roundNo, d.redealCount].join('.');
+    const waitingForReveal =
+      pending === 'reveal' && dealKey === nextDeal && d.phase === 'reveal' && !d.revealDone[d.me];
+    dealKey = nextDeal;
+    if (!waitingForReveal) busy(null);
     screen('game');
     table.render(d, resume);
   } else if (type === 'room_left' || type === 'room_dissolved') {
