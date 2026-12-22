@@ -1,11 +1,11 @@
 // test/game-net.test.mjs — M3 联网对局契约测试（发牌 + 亮牌）
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { startNetServer } from '../net-server.mjs';
+import { startTestServer } from './fixtures.mjs';
 
 let app, port;
 const sockets = [];
-before(async () => { app = await startNetServer({ port: 0 }); port = app.port; });
+before(async () => { app = await startTestServer({ port: 0 }); port = app.port; });
 after(async () => {
   for (const s of sockets) { try { s.close(); } catch { /* 忽略 */ } }
   await new Promise((r) => setTimeout(r, 150));
@@ -74,7 +74,7 @@ function waitUntil(inbox, predicate, timeout = 3000) {
 }
 async function login(name) {
   const c = await connect();
-  send(c.ws, { type: 'auth', data: { username: name, password: '123456' } });
+  send(c.ws, { type: 'auth', data: { username: name, password: 'local-test-only' } });
   const ok = await waitMsg(c.inbox, 'auth_ok');
   return { ws: c.ws, inbox: c.inbox, token: ok.data.token, user: ok.data.user.username };
 }
@@ -140,16 +140,18 @@ test('start_game 校验 + 成功发牌 + 手牌隐私', async () => {
   });
 });
 
-test('亮牌：轮次校验与非法输入', async () => {
+test('同时亮牌：同序号跨席提交、重复与非法输入', async () => {
   const { users } = await setup4();
   await readyAll(users);
   const states = await startGame(users);
   const actor = states[0].revealActor;
   const actorUser = users.find((u) => u.seat === actor);
   const otherUser = users.find((u) => u.seat !== actor);
-  // 非行动者亮牌 -> NOT_YOUR_TURN
-  send(otherUser.ws, { type: 'reveal', data: { cardIds: null } });
-  await waitError(otherUser.inbox, 'NOT_YOUR_TURN');
+  const {seq,deal}=states[0];
+  send(otherUser.ws,{type:'reveal',data:{cardIds:null,seq,deal}});
+  await waitNewestGame(otherUser.inbox,d=>d.revealDone[otherUser.seat]);
+  send(otherUser.ws,{type:'reveal',data:{cardIds:null,seq,deal}});
+  await waitError(otherUser.inbox,'BAD_REVEAL');
   // 行动者亮 2 张 -> BAD_REVEAL
   send(actorUser.ws, { type: 'reveal', data: { cardIds: ['a', 'b'] } });
   await waitError(actorUser.inbox, 'BAD_REVEAL');
@@ -157,10 +159,9 @@ test('亮牌：轮次校验与非法输入', async () => {
   const otherHand = states.find((s) => s.me === otherUser.seat).myHand;
   send(actorUser.ws, { type: 'reveal', data: { cardIds: otherHand.slice(0, 3).map((c) => c.id) } });
   await waitError(actorUser.inbox, 'BAD_REVEAL');
-  // 行动者跳过 -> 轮到下一位
-  send(actorUser.ws, { type: 'reveal', data: { cardIds: null } });
-  const next = await waitNewestGame(actorUser.inbox, (d) => d.revealActor !== actor);
-  assert.ok(next);
+  send(actorUser.ws,{type:'reveal',data:{cardIds:null,seq,deal}});
+  const next=await waitNewestGame(actorUser.inbox,d=>d.revealDone[actor]);
+  assert.equal(next.data.revealDone.filter(Boolean).length,2);
 });
 
 test('全部跳过亮牌后进入埋底阶段', async () => {
@@ -270,8 +271,7 @@ test('双进贡：两轮进贡退贡后进入埋底', async () => {
 // ---------- M5 打牌 + 健壮性 ----------
 async function reachTrick(users) {
   await skipAllReveals(users);
-  let st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'bury' || d.phase === 'trick');
-  if (st.data.phase === 'trick') return; // 兜底自动埋底
+  const st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'bury');
   const dealer = st.data.dealerIndex;
   const dealerUser = users.find((u) => u.seat === dealer);
   const dst = await waitNewestGame(dealerUser.inbox, (d) => d.phase === 'bury' && d.me === dealer);
@@ -346,7 +346,7 @@ test('打牌校验：越权/手牌外/非法跟牌被拒', async () => {
 });
 
 test('心跳：客户端自动回 pong，连接保持', async () => {
-  const hb = await startNetServer({ port: 0, heartbeatMs: 60 });
+  const hb = await startTestServer({ port: 0, heartbeatMs: 60 });
   try {
     const ws = new WebSocket(`ws://127.0.0.1:${hb.port}/ws`);
     await new Promise((res, rej) => { ws.addEventListener('open', res); ws.addEventListener('error', rej); });
@@ -424,7 +424,7 @@ test('对局中顶号：新连接接管席位且拿到快照', async () => {
   const actorUser = users.find((u) => u.seat === actor);
   // 同账号再次登录（顶号）
   const r = await connect();
-  send(r.ws, { type: 'auth', data: { username: actorUser.user, password: '123456' } });
+  send(r.ws, { type: 'auth', data: { username: actorUser.user, password: 'local-test-only' } });
   await waitMsg(r.inbox, 'auth_ok');
   // 旧连接被踢
   await waitMsg(actorUser.inbox, 'kicked');
@@ -441,6 +441,7 @@ async function round2ToEnd(users) {
   const st = await waitNewestGame(users[0].inbox, (d) => d.phase === 'tribute' || d.phase === 'bury' || d.phase === 'trick');
   if (st.data.phase === 'tribute') {
     await reachBury(users, null);
+    await reachTrick(users);
   } else if (st.data.phase === 'bury') {
     const dealer = st.data.dealerIndex;
     const dealerUser = users.find((u) => u.seat === dealer);
@@ -472,4 +473,30 @@ test('端到端验收：连续两副完整对局，轮庄与进贡衔接正确',
   assert.equal(end2.phase, 'round_end');
   assert.equal(end2.roundNo, 2);
   assert.equal(end2.scores[0] + end2.scores[1], 100);
+});
+test('开局锁座，准备、离开和新加入不能改变牌局；房主可解散', async () => {
+  const { users,roomId }=await setup4();
+  await readyAll(users);
+  await startGame(users);
+  const extra=await login('player5');
+  for (const [u,type] of [[users[1],'ready'],[users[2],'leave_room'],[extra,'join_room']]) {
+    send(u.ws,{type,data:{roomId}});
+    await waitError(u.inbox,'ROOM_NOT_WAITING');
+  }
+  assert.ok(users.every(u=>u.inbox.filter(m=>m.type==='game_state').length===1));
+  send(users[0].ws,{type:'leave_room'});
+  for(const u of users) assert.equal((await waitMsg(u.inbox,'room_dissolved')).data.roomId,roomId);
+});
+
+test('客户端携带旧 seq 不推进状态，使用最新 seq 仍可继续', async () => {
+  const {users}=await setup4();
+  await readyAll(users);
+  const [state]=await startGame(users);
+  const u=users[state.revealActor];
+  send(u.ws,{type:'reveal',data:{seq:state.seq-1,cardIds:null}});
+  await waitError(u.inbox,'STALE_STATE');
+  send(u.ws,{type:'reveal',data:{seq:state.seq,cardIds:null}});
+  const next=await waitNewestGame(u.inbox,d=>d.seq>state.seq);
+  assert.equal(next.data.revealStep,2);
+  assert.equal(next.data.seq,state.seq+1);
 });

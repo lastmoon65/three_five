@@ -134,8 +134,20 @@ function sameIds(a, b) {
   return sa.every((v, i) => v === sb[i]);
 }
 
+function sameDoor(ids) {
+  const suits = ids.map((id) => {
+    const card = cardIndex.get(id);
+    return isMainCard(card) ? 'main' : card.suit;
+  });
+  return new Set(suits).size === 1;
+}
+
 function selectionPlay() {
-  return (safe(() => engine.legalPlays(), []) || []).find((p) => sameIds(p.cardIds, selected)) || null;
+  const choice = engine.legalPlays({ includeThrows: false }).find((p) => sameIds(p.cardIds, selected));
+  if (choice) return choice;
+  if (hints.dimension === 'lead' && selected.length > 1 && sameDoor(selected))
+    return { cardIds: selected, dimension: 'throw' };
+  return null;
 }
 
 function playReason(id) {
@@ -144,7 +156,7 @@ function playReason(id) {
   if (dim === 'throw') return '跟牌张数/花色不符';
   if (dim === 'fake_kong') return '需出 4 张副牌（无副牌才可贴主牌）';
   if (dim === 'true_kong') return '需出 4 张（可垫任意 4 张）';
-  if (dim === 'four_clear') return '需垫出手中全部分值牌';
+  if (dim === 'four_clear') return '跟四张，分牌优先';
   return '当前不可出这张牌';
 }
 
@@ -180,7 +192,13 @@ function renderHand() {
     cards.filter((c) => c.points === 0).forEach((c) => clickable.add(String(c.id)));
   } else if (p === 'trick' && hints) {
     mode = 'trick';
-    (hints.allowed || []).forEach((id) => clickable.add(String(id)));
+    const choices = engine.legalPlays({ includeThrows: false });
+    for (const id of hints.allowed || []) {
+      const next = [...selected, id];
+      if (selected.includes(id) || hints.count === 1 ||
+          (hints.dimension === 'lead' && sameDoor(next)) ||
+          choices.some((p) => next.every((key) => p.cardIds.includes(key)))) clickable.add(id);
+    }
   }
 
   el.innerHTML = '';
@@ -197,7 +215,7 @@ function renderHand() {
       } else {
         node.classList.add('dim');
       }
-      node.addEventListener('click', () => handleCardClick(c, mode));
+      if (clickable.has(cid)) node.addEventListener('click', () => handleCardClick(c, mode));
     }
     el.appendChild(node);
   });
@@ -205,7 +223,7 @@ function renderHand() {
   let tip = '';
   if (mode === 'tribute') tip = '（点一张主牌即退贡）';
   else if (mode === 'bury') tip = `（选满 6 张自动扣底，已选 ${selected.length}/6）`;
-  else if (mode === 'trick' && hints && hints.count === 1) tip = '（点合法牌即出）';
+  else if (mode === 'trick' && hints && hints.count === 1) tip = '（选中后点出牌）';
   $('handTitle').textContent =
     `${seatName(cur)} 的手牌（${isDealerSide(cur) ? '庄家方' : '闲家方'}）· ${cards.length} 张${tip}`;
 }
@@ -226,8 +244,9 @@ function handleCardClick(c, mode) {
   if (p === 'trick') {
     if (!hints) return;
     if (hints.count === 1) {
-      if ((hints.allowed || []).includes(id)) act(() => engine.play([id]));
-      else toast(playReason(id));
+      selected = selected.includes(id) ? [] : [id];
+      renderHand();
+      renderActionBar();
       return;
     }
     if (selected.includes(id)) {
@@ -253,7 +272,7 @@ function toggleSelect(id, maxSel) {
   renderHand();
   renderActionBar();
 }
-const RANK_VALUE = { '3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'10':10,'J':11,'Q':12,'K':13,'A':14,'2':15 };
+const RANK_VALUE = eng.TRUE_KONG_RANK_VALUE;
 
 // 智能提醒：当前可出的杠/四清组合（含响应时能压过对手的杠）
 function sameRankByIds(ids) {
@@ -267,10 +286,10 @@ function kongSuggestions() {
   const out = [];
   if (phase() !== 'trick' || !snap || !snap.trick) return out;
   const t = snap.trick;
-  const plays = safe(() => engine.legalPlays(), []);
+  const plays = safe(() => engine.legalPlays({ includeThrows: false }), []);
   if (t.plays.length === 0 || t.plays.length === 4) {
     for (const p of plays) {
-      if (p.dimension === 'four_clear') out.push({ cardIds: p.cardIds, dimension: p.dimension, label: '🔥 四清（全场垫分值牌）' });
+      if (p.dimension === 'four_clear') out.push({ cardIds: p.cardIds, dimension: p.dimension, label: '🔥 四清（各跟四张，分牌优先）' });
       else if (p.dimension === 'true_kong' && p.cardIds.length === 4 && sameRankByIds(p.cardIds)) {
         const c = cardIndex.get(String(p.cardIds[0]));
         out.push({ cardIds: p.cardIds, dimension: p.dimension, label: '🔥 真杠 ' + (c ? c.rank : '') });
@@ -407,11 +426,14 @@ function renderActionBar() {
       hint.textContent = `${seatName(cur)}（闲家方）退贡：点一张主牌即退（无主牌可退任意牌）`;
     }
   } else if (p === 'bury') {
+    for (const opt of engine.legalReveals(cur)) {
+      btns.appendChild(makeBtn(opt.level === 'wu' ? '补五番' : '补三番', () => act(() => engine.buryReveal(opt.cardIds))));
+    }
     hint.textContent = `庄家 ${seatName(cur)} 从 18 张中选 6 张扣底（已选 ${selected.length}/6，点选无分牌，满 6 张自动扣）`;
     if (selected.length > 0) btns.appendChild(makeBtn('清空选择', () => { selected = []; renderHand(); renderActionBar(); }));
   } else if (p === 'trick') {
     kongSuggestions().forEach((s) => {
-      const b = makeBtn(s.label, () => act(() => engine.play(s.cardIds)));
+      const b = makeBtn(s.label, () => { selected = s.cardIds.slice(); renderHand(); renderActionBar(); });
       b.classList.add('suggest');
       btns.appendChild(b);
     });
@@ -420,17 +442,13 @@ function renderActionBar() {
     if (dim) msg += `（本墩：${DIM_LABEL[dim] || dim}）`;
     if (!hints) {
       hint.textContent = msg + ' · 本墩已结束';
-    } else if (hints.auto) {
-      const n = (hints.allowed || []).length;
-      hint.textContent = msg + ` · 需垫出全部分值牌（${n} 张）`;
-      btns.appendChild(makeBtn(`垫出全部分值牌（${n} 张）`, () => act(() => engine.play(hints.allowed))));
-    } else if (hints.count === 1) {
-      hint.textContent = msg + ' · 点合法牌即出';
     } else {
+      if (snap.trick.throwFailed && snap.trick.plays.length === 1) msg += ' · 甩牌失败，已单出最小牌';
       if (hints.count) msg += ` · 选 ${hints.count} 张`;
       if (selected.length > 0) msg += `（已选 ${selected.length} 张）`;
       hint.textContent = msg;
       const sel = selectionPlay();
+      if (sel?.dimension === 'throw') hint.textContent += ' · 甩牌失败将单出所选最小牌';
       btns.appendChild(makeBtn(
         sel ? `出牌：${DIM_LABEL[sel.dimension] || sel.dimension}（${sel.cardIds.length} 张）` : '出牌',
         () => act(() => engine.play(selected)),

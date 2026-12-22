@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 178" fill="none">
+ <defs>
+  <path id="spark" d="M0-15C1-4 4-1 13 0 4 1 1 4 0 15-1 4-4 1-13 0-4-1-1-4 0-15Z"/>
+  <path id="heart" d="M0 18C-54-15-60-43-42-56-23-69-5-57 0-47 9-63 30-66 43-53 61-33 46-10 0 18Z"/>
+  <g id="card" stroke="#142e2b" stroke-width="3.2"><rect width="68" height="96" rx="8" fill="#fff4d9"/><rect x="5" y="5" width="58" height="86" rx="5" stroke="#c5ae85" stroke-width="1"/></g>
+ </defs>
+ <ellipse cx="156" cy="163" rx="107" ry="8" fill="#03231d" opacity=".23"/>
+ <g fill="#ffce65"><use href="#spark" x="26" y="80"/><use href="#spark" transform="translate(293,111) scale(.81)"/><use href="#spark" transform="translate(85,24) scale(.68)"/><use href="#spark" transform="translate(247,23) scale(.58)"/></g>
+ <g stroke="#fff0ca" stroke-linecap="round" stroke-width="3"><path d="m49 121-13 4m22 7-9 7m223-72 12-8m-8 18 14-1M106 35l-6-12m122 13 9-12"/></g>
+ <g font-family="Georgia,serif" font-weight="bold" font-size="24" stroke-linejoin="round">
+  <g transform="translate(36 58)rotate(-23)"><use href="#card"/><g fill="#183634"><text x="8" y="26">A</text><text x="9" y="46">♠</text><text x="21" y="83" font-size="54">♠</text></g></g>
+  <g transform="translate(83 38)rotate(-12)"><use href="#card"/><g fill="#d04139"><text x="8" y="26">5</text><text x="8" y="46">♦</text></g></g>
+  <g transform="translate(212 22)rotate(22)"><use href="#card"/><g fill="#d04139"><text x="40" y="26">A</text><text x="40" y="46">♥</text><text x="10" y="83" font-size="53">♥</text></g></g>
+  <g transform="translate(175 24)rotate(9)"><use href="#card"/><g fill="#163431"><text x="41" y="26">Q</text><text x="40" y="47">♣</text></g></g>
+ </g>
+ <g stroke="#102f2a" stroke-linejoin="round" stroke-linecap="round">
+  <g transform="translate(160 128) scale(1.42)"><use href="#heart" y="4" fill="#123632" stroke-width="9"/><use href="#heart" fill="#f34d43" stroke="#fff2ce" stroke-width="8"/><use href="#heart" fill="#ff5447" stroke-width="3"/>
+   <path fill="#cf3035" stroke="none" d="M-46-26Q-14 11 5 4 38-7 49-39 53-15 0 16-37-9-46-26"/>
+   <path d="M-39-39q2-10 12-12" stroke="#ffac86" stroke-width="5"/>
+  </g>
+  <g transform="translate(154 40) rotate(-7)" stroke-width="3.5">
+   <path d="M-27-24-10-14 0-35 11-14 29-25 21 3H-21Z" fill="#ffcd4d"/><path d="M-21-4h42" />
+   <path fill="#fff4bd" stroke-width="2" d="M0-22 5-15 0-8-5-15Z"/><g fill="#ffdf77"><circle cx="-27" cy="-24" r="4"/><circle cy="-34" r="4"/><circle cx="29" cy="-25" r="4"/></g>
+  </g>
+  <g stroke-width="4">
+   <ellipse cx="138" cy="86" rx="6" ry="12" fill="#102f2a"/><circle cx="140" cy="81" r="3" stroke="none" fill="white"/>
+   <path d="M170 88q10-14 22-3" stroke-width="6"/>
+   <path d="M149 102Q160 111 178 100 161 133 149 102Z" fill="#fff1d0"/>
+   <path d="m119 99 4-5m3 8 4-5m60 1 4-6m3 8 4-6" stroke="#b52433" stroke-width="3"/>
+  </g>
+  <g fill="#fff5db" stroke-width="3.6">
+   <path id="glove" d="M93 147Q74 144 73 132C58 122 69 107 78 112Q71 92 84 89C95 87 98 108 103 110 109 101 120 107 116 116Q112 128 107 134L113 143Q108 153 94 154Z"/>
+   <use href="#glove" transform="translate(320 0) scale(-1 1)"/>
+   <path d="m78 112 6 7m-11 13 12 3m157-23-6 7m11 13-12 3M93 147l15-12m119 12-15-12" stroke-width="3"/>
+  </g>
+ </g>
+</svg>

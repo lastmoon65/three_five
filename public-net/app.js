@@ -1,372 +1,395 @@
-// public-net/app.js — M1 鉴权 + M2 房间
+import { avatar, el, tableController } from './table.js';
+
 const $ = (id) => document.getElementById(id);
-const TOKEN_KEY = 'hx_token';
-let ws = null;
-let token = localStorage.getItem(TOKEN_KEY) || null;
-let myName = null;
-let room = null; // 当前房间 room_updated 快照
-let game = null; // 当前对局 game_state 快照
-let handSel = [];   // 进贡/埋底阶段的选牌
-let handKey = '';   // 选牌重置依据
-let gameSeq = 0;    // 快照序号过滤（丢弃过期快照）
-
-const SUIT_SYM = { spade: '♠', heart: '♥', club: '♣', diamond: '♦', joker: '★' };
-const PHASE_LABEL = { reveal: '亮牌', tribute: '进贡/退贡', bury: '埋底', trick: '打牌', round_end: '结算', waiting: '房间' };
-
-function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
-let noticeTimer = null;
-function notice(msg) {
-  $('connMsg').textContent = msg;
+const table = tableController(send);
+const store = {
+  get(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, val) {
+    try {
+      if (val) localStorage.setItem(key, val);
+      else localStorage.removeItem(key);
+    } catch {}
+  },
+};
+let ws,
+  user,
+  room,
+  demo = false,
+  seq = 0,
+  dealKey,
+  token = store.get('hx_token');
+let pending,
+  requestTimer,
+  reconnect,
+  noticeTimer,
+  retries = 0;
+const gameActions = new Set(['reveal', 'tribute_take', 'bury', 'play', 'next_round']);
+let mode;
+function setMode(next) {
+  mode = next === 'p6' ? 'p6' : 'p4';
+  document.body.dataset.mode = mode;
+  for (const btn of document.querySelectorAll('button[data-mode]'))
+    btn.setAttribute('aria-pressed', String(btn.dataset.mode === mode));
+  $('hallMode').textContent = mode === 'p6' ? '双副牌 · 200 分' : '单副牌 · 100 分';
+  $('demoNote').textContent =
+    mode === 'p6' ? '与五位电脑牌友组队，每人 17 张。' : '和三位电脑牌友对家组队，每人 12 张。';
+  $('joinMsg').textContent = '';
+}
+setMode(new URLSearchParams(location.search).get('mode'));
+for (const btn of document.querySelectorAll('button[data-mode]'))
+  btn.onclick = () => setMode(btn.dataset.mode);
+function notice(text, persistent = false) {
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => { $('connMsg').textContent = ''; }, 2500);
+  $('connMsg').textContent = text;
+  $('connMsg').hidden = !text;
+  if (text && !persistent) noticeTimer = setTimeout(() => notice(''), 3000);
 }
-function cardLabel(c) {
-  if (!c) return '?';
-  if (c.suit === 'joker') return '王';
-  return (c.rank || '') + (SUIT_SYM[c.suit] || '');
+function screen(name) {
+  for (const view of document.querySelectorAll('.screen')) view.hidden = view.id !== name + 'View';
+  if (document.body.dataset.view !== name) window.scrollTo(0, 0);
+  document.body.dataset.view = name;
+  $('dissolve').hidden = name !== 'game' || !mySeat()?.isHost;
 }
-
-function showLogin(msg = '') {
-  $('loginView').classList.remove('hidden');
-  $('hallView').classList.add('hidden');
-  $('roomView').classList.add('hidden');
-  $('loginMsg').textContent = msg;
+function busy(type) {
+  clearTimeout(requestTimer);
+  pending = type;
+  $('app').inert = !!type;
+  $('app').setAttribute('aria-busy', String(!!type));
+  if (type)
+    requestTimer = setTimeout(() => {
+      notice('连接超时，正在恢复牌桌', true);
+      ws?.close();
+    }, 9000);
 }
-
-function showHall() {
+function send(type, data = {}) {
+  if (pending) return;
+  if (ws?.readyState !== WebSocket.OPEN) return notice('正在恢复连接，请稍候');
+  if (gameActions.has(type)) data.seq = seq;
+  busy(type);
+  ws.send(JSON.stringify({ type, data }));
+}
+function mySeat() {
+  return room?.seats.find((s) => s?.userId === user?.username);
+}
+function resetTable() {
+  $('sheet').close();
+  $('swapSheet').close();
+  $('confirmSheet').close();
+  $('tableInfo').textContent = '';
   room = null;
-  $('loginView').classList.add('hidden');
-  $('roomView').classList.add('hidden');
-  $('hallView').classList.remove('hidden');
-  $('joinPanel').classList.add('hidden');
+  dealKey = null;
+  seq = 0;
+  table.clear();
+  $('joinRoomInput').value = '';
+  $('joinPanel').hidden = true;
 }
-
-function showRoom() {
-  $('loginView').classList.add('hidden');
-  $('hallView').classList.add('hidden');
-  $('roomView').classList.remove('hidden');
+function hall() {
+  resetTable();
+  screen('hall');
+  $('createRoomLabel').textContent = demo ? '再开一桌' : '创建房间';
+  $('joinRoomBtn').hidden = demo;
 }
-
-function renderOnline(online) {
-  const ul = $('onlineList');
-  ul.innerHTML = '';
-  (online || []).forEach((name) => {
-    const li = document.createElement('li');
-    li.textContent = name;
-    ul.appendChild(li);
-  });
-}
-
-const DIM_LABEL = { single: '单张', throw: '甩牌', fake_kong: '假杠', true_kong: '真杠', four_clear: '四清' };
-function sameIds(x, y) {
-  if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
-  const sx = x.map(String).sort(), sy = y.map(String).sort();
-  return sx.every((v, i) => v === sy[i]);
-}
-function selectedPlay() {
-  return (game && game.legalPlays || []).find((p) => sameIds(p.cardIds, handSel)) || null;
-}
-
-function toggleHandSel(id, maxSel) {
-  const i = handSel.indexOf(id);
-  if (i >= 0) handSel.splice(i, 1);
-  else {
-    if (handSel.length >= maxSel) { notice('最多选 ' + maxSel + ' 张'); return; }
-    handSel.push(id);
-  }
-  renderGame();
-}
-
-function renderGame() {
-  if (!game) return;
-  $('loginView').classList.add('hidden');
-  $('hallView').classList.add('hidden');
-  $('roomView').classList.add('hidden');
-  $('gameView').classList.remove('hidden');
-  $('gRound').textContent = game.roundNo ?? 1;
-  $('gPhase').textContent = PHASE_LABEL[game.phase] || game.phase;
-  const seats = game.seats || [];
-  const dealer = game.dealerIndex != null ? seats[game.dealerIndex] : null;
-  $('gDealer').textContent = dealer ? '庄家：' + dealer.nickname + (game.rebellion ? '（造反成立，本副免进贡）' : '') : '';
-  const opp = $('opponents');
-  opp.innerHTML = '';
-  seats.forEach((seat, i) => {
-    if (!seat || seat.seatId === game.me) return;
-    const div = document.createElement('div');
-    div.className = 'oppRow';
-    div.textContent = (seat.seatId + 1) + '号位 · ' + seat.nickname + ' · ' + (game.handCounts[i] ?? 0) + ' 张';
-    if (i === game.dealerIndex) div.textContent += '（庄家）';
-    if (!seat.connected) div.textContent += '（离线）';
-    if (game.revealActor === i && game.phase === 'reveal') div.textContent += ' ← 行动中';
-    opp.appendChild(div);
-  });
-  const p = game.phase;
-  const myTurnTake = p === 'tribute' && game.tributeState && game.tributeState.step === 'take' && game.currentSeat === game.me;
-  const myTurnBury = p === 'bury' && game.currentSeat === game.me;
-  const myTurnPlay = p === 'trick' && game.currentSeat === game.me;
-  const interactive = myTurnTake || myTurnBury || myTurnPlay;
-  const maxSel = myTurnBury ? 6 : (myTurnPlay ? ((game.playHints && game.playHints.count) ? game.playHints.count : 12) : 1);
-  const key = p + ':' + game.currentSeat + ':' + (game.tributeState ? game.tributeState.step + '/' + game.tributeState.pairIdx : '-') + ':' + (game.trick ? game.trick.plays.length : '-');
-  if (key !== handKey) { handSel = []; handKey = key; }
-  const takeSet = new Set(game.takeOptions || []);
-  const allowedSet = new Set((game.playHints && game.playHints.allowed) || []);
-  const kongIds = new Set((game.kongPlays || []).flatMap((k) => k.cardIds || []));
-  const handEl = $('gHand');
-  handEl.innerHTML = '';
-  (game.myHand || []).slice().sort((x, y) => y.power - x.power).forEach((c) => {
-    const d = document.createElement('div');
-    d.className = 'card ' + ((c.suit === 'heart' || c.suit === 'diamond' || c.suit === 'joker') ? 'red' : 'black');
-    d.textContent = cardLabel(c);
-    if (c.points > 0) d.classList.add('scoring');
-    if (handSel.includes(c.id)) d.classList.add('selected');
-    if (kongIds.has(c.id)) d.classList.add('suggested');
-    if (interactive) {
-      if (myTurnTake && !takeSet.has(c.id)) d.classList.add('dim');
-      else if (myTurnPlay && game.playHints && game.playHints.count === 1 && allowedSet.has(c.id)) {
-        d.classList.add('clickable');
-        d.classList.add('hot');
-        d.addEventListener('click', () => send({ type: 'play', data: { cardIds: [c.id] } }));
-      } else if (myTurnPlay && allowedSet.size > 0 && !allowedSet.has(c.id)) {
-        d.classList.add('dim');
-      } else {
-        d.classList.add('clickable');
-        d.addEventListener('click', () => toggleHandSel(c.id, maxSel));
-      }
-    }
-    handEl.appendChild(d);
-  });
-  const center = $('gCenter');
-  center.innerHTML = '';
-  const centerParts = [];
-  if (game.lastGive) {
-    const who = game.seats[game.lastGive.to] ? game.seats[game.lastGive.to].nickname : '?';
-    centerParts.push(who + ' 进贡 ' + cardLabel(game.lastGive.card));
-  }
-  if (game.bottom && game.bottom.length) {
-    centerParts.push('底牌（公开）：' + game.bottom.map(cardLabel).join(' '));
-  }
-  if (game.trick && game.trick.plays && game.trick.plays.length) {
-    const dim = game.trick.dimension ? '（' + (DIM_LABEL[game.trick.dimension] || game.trick.dimension) + '）' : '';
-    const who = game.trick.leaderSeat != null && seats[game.trick.leaderSeat] ? seats[game.trick.leaderSeat].nickname : '';
-    const parts = game.trick.plays.map((pl) => {
-      const n = seats[pl.seat] ? seats[pl.seat].nickname : ('玩家' + (pl.seat + 1));
-      const cards = (pl.cards || []).map(cardLabel).join(' ') || ((pl.cardIds || []).length + ' 张');
-      return n + ':' + cards;
-    });
-    centerParts.push('领出 ' + who + dim + ' | ' + parts.join('  '));
-  }
-  if (game.effectiveReveal) {
-    const who = game.effectiveReveal.seat != null && seats[game.effectiveReveal.seat] ? seats[game.effectiveReveal.seat].nickname : '?';
-    centerParts.push(who + ' 亮出：' + (game.effectiveReveal.level === 'wu' ? '五反' : '三反'));
-  }
-  if (game.phase === 'reveal') {
-    centerParts.push('亮牌阶段：亮出三张3（三反）或三张5（五反）可提升牌力，闲家亮出可造反');
-  }
-  if (game.phase === 'round_end' && game.result) {
-    const r = game.result;
-    const dTeam = game.dealerIndex % 2;
-    centerParts.push('庄家方 ' + r.scores[dTeam] + ' 分 : ' + r.scores[1 - dTeam] + ' 分 闲家方' + (r.dealerStay ? ' · 守庄' : ' · 换庄') + (r.tribute !== 'none' ? ' · 进贡:' + r.tribute : ''));
-  }
-  center.textContent = centerParts.join(' | ');
-  const btns = $('gButtons');
-  btns.innerHTML = '';
-  if (game.phase === 'reveal' && game.revealActor === game.me) {
-    (game.revealOptions || []).forEach((o) => {
-      const b = document.createElement('button');
-      b.textContent = '✨ ' + (o.level === 'wu' ? '亮五反' : '亮三反');
-      b.addEventListener('click', () => send({ type: 'reveal', data: { cardIds: o.cardIds } }));
-      btns.appendChild(b);
-    });
-    const skip = document.createElement('button');
-    skip.textContent = '不亮 / 跳过';
-    skip.className = 'ghost';
-    skip.addEventListener('click', () => send({ type: 'reveal', data: { cardIds: null } }));
-    btns.appendChild(skip);
-  } else if (myTurnTake) {
-    const b = document.createElement('button');
-    b.textContent = handSel.length === 1 ? '退贡（1 张）' : '退贡';
-    b.disabled = handSel.length !== 1;
-    b.addEventListener('click', () => { send({ type: 'tribute_take', data: { cardId: handSel[0] } }); handSel = []; });
-    btns.appendChild(b);
-  } else if (myTurnBury) {
-    const b = document.createElement('button');
-    b.textContent = '确认埋底（' + handSel.length + '/6）';
-    b.disabled = handSel.length !== 6;
-    b.addEventListener('click', () => { send({ type: 'bury', data: { cardIds: handSel } }); handSel = []; });
-    btns.appendChild(b);
-    if (handSel.length > 0) {
-      const c = document.createElement('button');
-      c.textContent = '清空';
-      c.className = 'ghost';
-      c.addEventListener('click', () => { handSel = []; renderGame(); });
-      btns.appendChild(c);
-    }
-  } else if (myTurnPlay) {
-    (game.kongPlays || []).forEach((k) => {
-      const b = document.createElement('button');
-      b.textContent = '🔥 ' + k.label;
-      b.addEventListener('click', () => send({ type: 'play', data: { cardIds: k.cardIds } }));
-      btns.appendChild(b);
-    });
-    const hints = game.playHints;
-    if (hints && hints.auto) {
-      const nb = document.createElement('button');
-      nb.textContent = '垫出全部分值牌（' + (hints.allowed || []).length + ' 张）';
-      nb.addEventListener('click', () => send({ type: 'play', data: { cardIds: hints.allowed } }));
-      btns.appendChild(nb);
-    } else if (!(hints && hints.count === 1)) {
-      const sel = selectedPlay();
-      const b = document.createElement('button');
-      b.textContent = sel ? '出牌：' + (DIM_LABEL[sel.dimension] || sel.dimension) + '（' + sel.cardIds.length + ' 张）' : '出牌';
-      b.disabled = !sel;
-      b.addEventListener('click', () => { send({ type: 'play', data: { cardIds: handSel } }); handSel = []; });
-      btns.appendChild(b);
-      if (handSel.length > 0) {
-        const c = document.createElement('button');
-        c.textContent = '清空';
-        c.className = 'ghost';
-        c.addEventListener('click', () => { handSel = []; renderGame(); });
-        btns.appendChild(c);
-      }
-    }
-  } else if (p === 'round_end') {
-    const b = document.createElement('button');
-    b.textContent = '下一副';
-    b.addEventListener('click', () => send({ type: 'next_round' }));
-    btns.appendChild(b);
-  }
-  $('gMsg').textContent = game.message || '';
-}
-
-function renderRoom() {
-  if (!room) return;
-  showRoom();
-  $('roomNum').textContent = room.roomId;
-  const seatsEl = $('seats');
-  seatsEl.innerHTML = '';
-  room.seats.forEach((seat) => {
-    const div = document.createElement('div');
-    div.className = 'seatRow';
-    if (!seat) {
-      div.textContent = '空位';
-      div.classList.add('empty');
-    } else {
-      div.textContent = (seat.seatId + 1) + '号位 · ' + seat.nickname;
-      if (seat.isHost) div.textContent += '（房主）';
-      if (seat.ready) div.textContent += '（已准备）';
-      if (!seat.connected) div.textContent += '（离线）';
-      if (seat.userId === myName) div.classList.add('me');
-    }
-    seatsEl.appendChild(div);
-  });
-  const meSeat = room.seats.find((s) => s && s.userId === myName);
-  const allReady = room.seats.every((s) => s && s.ready && s.connected) && room.seats.length === 4;
-  $('readyBtn').textContent = (meSeat && meSeat.ready) ? '取消准备' : '准备';
-  $('startGameBtn').classList.toggle('hidden', !(room.hostSeatId != null && room.seats[room.hostSeatId] && room.seats[room.hostSeatId].userId === myName));
-  $('startGameBtn').disabled = !allReady;
-  $('roomTip').textContent = allReady ? '4 人在线且已准备，房主可开始游戏（M3 接入）' : `等待玩家就绪（在线已准备 ${room.seats.filter((s) => s && s.ready && s.connected).length}/4）`;
-}
-
-function handle(msg) {
-  if (!msg || !msg.type) return;
-  const d = msg.data || {};
-  if (msg.type === 'auth_ok') {
-    token = d.token;
-    myName = d.user.username;
-    localStorage.setItem(TOKEN_KEY, token);
-    $('me').textContent = d.user.nickname || d.user.username;
-    if (game) {
-      $('connMsg').textContent = '已重连，恢复对局…';
-      renderGame();
-    } else {
-      showHall();
-    }
-  } else if (msg.type === 'presence') {
-    renderOnline(d.online);
-  } else if (msg.type === 'room_updated') {
-    room = d;
-    const stillIn = d.seats.some((s) => s && s.userId === myName);
-    if (!stillIn) { game = null; showHall(); }
-    else if (game && d.phase === 'playing') renderGame();
-    else renderRoom();
-  } else if (msg.type === 'game_state') {
-    if (d.seq != null && gameSeq > 0 && d.seq <= gameSeq) return; // 丢弃过期快照
-    gameSeq = d.seq != null ? d.seq : gameSeq;
-    game = d;
-    renderGame();
-  } else if (msg.type === 'room_dissolved') {
-    game = null;
-    $('connMsg').textContent = '房间已解散，返回大厅';
-    showHall();
-  } else if (msg.type === 'kicked') {
-    token = null;
-    localStorage.removeItem(TOKEN_KEY);
-    myName = null;
-    if (ws) ws.close();
-    showLogin('该账号已在别处登录，你已被顶下线');
-  } else if (msg.type === 'error') {
-    $('connMsg').textContent = d.message || '出错';
-  }
-}
-
-function connect(credentials) {
-  if (ws) { try { ws.close(); } catch {} }
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen = () => {
-    $('connMsg').textContent = '';
-    gameSeq = 0;
-    send({ type: 'auth', data: credentials });
-  };
-  ws.onmessage = (e) => { try { handle(JSON.parse(e.data)); } catch {} };
-  ws.onclose = () => {
-    if (token) {
-      $('connMsg').textContent = '连接断开，正在重连…';
-      setTimeout(() => connect({ token }), 1500);
-    } else if (document.visibilityState !== 'hidden') {
-      $('connMsg').textContent = '未连接';
-    }
-  };
-  ws.onerror = () => { $('connMsg').textContent = '连接失败，请检查服务器'; };
-}
-
-/* ---------- 事件 ---------- */
-$('loginBtn').addEventListener('click', () => {
-  const username = $('username').value.trim();
-  const password = $('password').value;
-  if (!username || !password) { showLogin('请输入用户名和密码'); return; }
-  connect({ username, password });
-});
-$('logoutBtn').addEventListener('click', () => {
+function signOut(message = '') {
+  clearTimeout(reconnect);
+  busy(null);
+  const current = ws;
+  ws = null;
+  current?.close();
+  if (store.get('hx_token') === token) store.set('hx_token', null);
   token = null;
-  localStorage.removeItem(TOKEN_KEY);
-  myName = null;
-  if (ws) ws.close();
-  showLogin();
-});
-$('createRoomBtn').addEventListener('click', () => send({ type: 'create_room' }));
-$('joinRoomBtn').addEventListener('click', () => $('joinPanel').classList.remove('hidden'));
-$('joinCancelBtn').addEventListener('click', () => $('joinPanel').classList.add('hidden'));
-$('joinConfirmBtn').addEventListener('click', () => {
-  const id = $('joinRoomInput').value.trim();
-  if (!/^\d{6}$/.test(id)) { $('connMsg').textContent = '请输入 6 位房间号'; return; }
-  $('joinPanel').classList.add('hidden');
-  send({ type: 'join_room', data: { roomId: id } });
-});
-$('readyBtn').addEventListener('click', () => send({ type: 'ready' }));
-$('leaveRoomBtn').addEventListener('click', () => send({ type: 'leave_room' }));
-$('startGameBtn').addEventListener('click', () => send({ type: 'start_game' }));
-$('gResetBtn').addEventListener('click', () => location.reload());
-$('swapBtn').addEventListener('click', () => send({ type: 'swap_seats', data: { a: 2, b: 3 } }));
-$('copyRoomBtn').addEventListener('click', () => {
-  if (navigator.clipboard && room) navigator.clipboard.writeText(room.roomId).then(() => $('connMsg').textContent = '房号已复制');
-  else $('connMsg').textContent = '复制失败，请手动记下房号';
-});
-
-// 已有 token：自动重连
-if (token) {
-  showLogin('正在恢复登录…');
-  connect({ token });
-} else {
-  showLogin();
+  user = null;
+  resetTable();
+  $('password').value = '';
+  $('password').type = 'password';
+  $('togglePass').setAttribute('aria-pressed', 'false');
+  $('togglePass').setAttribute('aria-label', '显示密码');
+  $('loginMsg').textContent = message;
+  $('onlineList').replaceChildren();
+  $('seats').replaceChildren();
+  notice('');
+  screen('login');
 }
+function drawRoom() {
+  const me = mySeat();
+  const total = room.seats.length;
+  $('teamTitle').textContent = total === 6 ? '六人 · 间隔组队' : '四人 · 对家组队';
+  $('swapLabel').textContent = total === 6 ? '互换座位' : '互换 3 / 4 号位';
+  $('roomNum').textContent = room.roomId;
+  $('seats').replaceChildren(
+    ...room.seats.map((s, i) => {
+      const row = el('div', 'seat-row' + (s === me ? ' me' : ''));
+      const details = el('div', 'seat-info');
+      details.append(
+        el('strong', 'name', s ? s.nickname + (s === me ? '（我）' : '') : '等待入座'),
+        el('small', '', `${i + 1} 号位 · ${i % 2 === 0 ? '青队' : '橙队'}${s?.isHost ? ' · 房主' : ''}`),
+      );
+      row.append(s ? avatar(i) : el('span', 'vacant', '+'), details);
+      const state = s ? (!s.connected ? '离线' : s.ready ? '已准备' : '未准备') : '空位';
+      row.append(el('span', 'seat-state' + (s?.connected && s.ready ? ' ready' : ''), state));
+      return row;
+    }),
+  );
+  const n = room.seats.filter((s) => s?.ready && s.connected).length;
+  $('readyBtn').textContent = me.ready ? '取消准备' : '准备';
+  $('readyBtn').classList.toggle('primary', !me.ready);
+  $('startGameBtn').hidden = !me.isHost;
+  $('startGameBtn').disabled = n !== total;
+  $('swapBtn').disabled =
+    total === 6 ? !room.seats.slice(1).some(Boolean) : !room.seats[2] && !room.seats[3];
+  $('roomTip').textContent =
+    n === total
+      ? me.isHost
+        ? '全员就绪，可以开始了'
+        : '等待房主开始'
+      : '已准备 ' + n + ' / ' + total + (total === 6 ? ' · 同色队友，间隔就座' : ' · 对家是你的队友');
+  $('leaveRoomBtn').textContent = me.isHost ? '解散房间' : '离开房间';
+  screen('room');
+}
+function handle({ type, data: d = {} }) {
+  if (type === 'error') {
+    const action = pending;
+    busy(null);
+    if (d.code === 'AUTH_FAIL') return signOut(d.message);
+    if (action === 'join_room') $('joinMsg').textContent = d.message;
+    else
+      notice(
+        /^[A-Z_]+$/.test(d.message) ? '这次操作未生效，请重新选择' : d.message || '操作失败，请重试',
+      );
+    return;
+  }
+  if (type === 'kicked') return signOut('账号已在其他设备登录');
+  if (type === 'logged_out') return signOut();
+  if (type === 'auth_ok') {
+    token = d.token;
+    store.set('hx_token', token);
+    user = d.user;
+    retries = 0;
+    seq = 0;
+    notice('');
+    $('password').value = '';
+    $('me').textContent = user.nickname;
+    $('loginMsg').textContent = '';
+    if (!d.roomId) {
+      const open = demo && pending === 'login';
+      busy(null);
+      hall();
+      if (open) send('create_room', { mode });
+    }
+  } else if (type === 'presence') {
+    $('onlineCount').textContent = d.online.length + ' 人';
+    $('onlineList').replaceChildren(
+      ...d.online.map((name, i) => {
+        const li = el('li');
+        li.append(
+          avatar(i),
+          el('span', 'name', name === user?.username ? user.nickname + '（我）' : name),
+        );
+        return li;
+      }),
+    );
+  } else if (type === 'room_updated') {
+    room = d;
+    setMode(d.mode);
+    if (!mySeat()) {
+      busy(null);
+      hall();
+      return;
+    }
+    if (d.phase === 'waiting') {
+      if (!['start_game', 'leave_room'].includes(pending)) busy(null);
+      drawRoom();
+    }
+  } else if (type === 'game_state') {
+    if (d.roomId !== room?.roomId || d.seq <= seq || d.seats[d.me]?.userId !== user?.username) return;
+    seq = d.seq;
+    const resume = ['login', 'resume'].includes(pending);
+    // 同一手牌里，其他人的亮牌广播不能提前解除防重。重发后旧请求已结束。
+    const nextDeal = [d.roomId, d.roundNo, d.redealCount].join('.');
+    const waitingForReveal =
+      pending === 'reveal' && dealKey === nextDeal && d.phase === 'reveal' && !d.revealDone[d.me];
+    dealKey = nextDeal;
+    if (!waitingForReveal) busy(null);
+    screen('game');
+    table.render(d, resume);
+  } else if (type === 'room_left' || type === 'room_dissolved') {
+    busy(null);
+    hall();
+    notice(type === 'room_left' ? '已离开房间' : '房间已解散');
+  }
+}
+function connect(credentials) {
+  clearTimeout(reconnect);
+  busy(credentials.token ? 'resume' : 'login');
+  if (credentials.token) notice('正在恢复连接…', true);
+  const previous = ws;
+  const socket = new WebSocket(
+    (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws',
+  );
+  ws = socket;
+  previous?.close();
+  socket.onopen = () => {
+    if (ws === socket) socket.send(JSON.stringify({ type: 'auth', data: credentials }));
+  };
+  socket.onmessage = (e) => {
+    if (ws !== socket) return;
+    try {
+      handle(JSON.parse(e.data));
+    } catch (error) {
+      console.error('无法显示牌局', error);
+      busy(null);
+      notice('牌局同步失败，请刷新后重试', true);
+    }
+  };
+  socket.onclose = () => {
+    if (ws !== socket) return;
+    if (!token) return signOut('连接失败，请检查网络后重试');
+    busy('resume');
+    notice('连接中断，正在重连…', true);
+    reconnect = setTimeout(() => connect({ token }), Math.min(6000, 700 * 2 ** retries++));
+  };
+}
+$('loginForm').onsubmit = (e) => {
+  e.preventDefault();
+  if (pending) return;
+  if (demo) return connect({ practice: true });
+  const username = $('username').value.trim(),
+    password = $('password').value;
+  if (!username || !password) {
+    $('loginMsg').textContent = '请输入账号和密码';
+    return;
+  }
+  connect({ username, password });
+};
+$('togglePass').onclick = () => {
+  const show = $('password').type === 'password';
+  $('password').type = show ? 'text' : 'password';
+  $('togglePass').setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+  $('togglePass').setAttribute('aria-pressed', String(show));
+};
+$('logoutBtn').onclick = () => send('logout');
+$('createRoomBtn').onclick = () => send('create_room', { mode });
+$('joinRoomBtn').onclick = () => {
+  $('joinPanel').hidden = false;
+  $('joinMsg').textContent = '';
+  $('joinRoomInput').focus();
+};
+$('joinCancelBtn').onclick = () => {
+  $('joinPanel').hidden = true;
+};
+$('joinPanel').onsubmit = (e) => {
+  e.preventDefault();
+  const roomId = $('joinRoomInput').value.trim();
+  if (!/^\d{6}$/.test(roomId)) {
+    $('joinMsg').textContent = '请输入 6 位房间号';
+    return;
+  }
+  $('joinMsg').textContent = '';
+  send('join_room', { roomId, mode });
+};
+$('readyBtn').onclick = () => send('ready', { ready: !mySeat().ready });
+$('startGameBtn').onclick = () => send('start_game');
+$('swapBtn').onclick = () => {
+  if (room.mode !== 'p6') return send('swap_seats', { a: 2, b: 3 });
+  for (const id of ['swapA', 'swapB']) {
+    $(id).replaceChildren(
+      ...room.seats
+        .slice(1)
+        .map((s, i) => new Option(i + 2 + ' · ' + (s?.nickname || '空位'), String(i + 1))),
+    );
+  }
+  $('swapB').value = '2';
+  updateSwap();
+  $('swapSheet').showModal();
+};
+function updateSwap() {
+  const a = $('swapA').value,
+    b = $('swapB').value;
+  $('confirmSwap').disabled = a === b || (!room.seats[a] && !room.seats[b]);
+}
+$('swapA').onchange = $('swapB').onchange = updateSwap;
+$('cancelSwap').onclick = () => $('swapSheet').close();
+$('confirmSwap').onclick = () => {
+  $('swapSheet').close();
+  send('swap_seats', { a: Number($('swapA').value), b: Number($('swapB').value) });
+};
+$('copyRoomBtn').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(room.roomId);
+    notice('房号已复制');
+  } catch {
+    notice('请长按复制房号 ' + room.roomId);
+  }
+};
+function leave() {
+  $('sheet').close();
+  if (mySeat()?.isHost) $('confirmSheet').showModal();
+  else send('leave_room');
+}
+$('leaveRoomBtn').onclick = $('dissolve').onclick = leave;
+$('confirmLeave').onclick = () => {
+  $('confirmSheet').close();
+  send('leave_room');
+};
+$('cancelLeave').onclick = () => $('confirmSheet').close();
+$('theme').value = document.documentElement.dataset.theme || 'system';
+$('theme').onchange = (e) => {
+  document.documentElement.dataset.theme = e.target.value;
+  store.set('hx_theme', e.target.value);
+};
+const preferredLayout = new URLSearchParams(location.search).get('layout') || store.get('hx_layout');
+$('layout').value = preferredLayout === 'grid' ? 'grid' : 'stack';
+function applyLayout() {
+  document.documentElement.dataset.layout = $('layout').value;
+  table.arrange();
+}
+applyLayout();
+$('layout').onchange = () => {
+  store.set('hx_layout', $('layout').value);
+  const url = new URL(location.href);
+  if (url.searchParams.has('layout')) {
+    url.searchParams.delete('layout');
+    history.replaceState(null, '', url);
+  }
+  applyLayout();
+};
+$('motion').value = store.get('hx_motion') || 'auto';
+function applyMotion() {
+  document.documentElement.dataset.motion = $('motion').value;
+  if ($('motion').value === 'off') table.stop();
+}
+applyMotion();
+$('motion').onchange = () => {
+  applyMotion();
+  store.set('hx_motion', $('motion').value);
+};
+$('clearRule').textContent =
+  '四清领出，其他人各跟 4 张。先出分牌（10、K 优先于 5），再主牌，再副牌。手里没有分牌，才可用整组真杠或假杠替代。';
+$('settings').onclick = () => {
+  $('tableInfo').textContent = room ? '房间 ' + room.roomId + ' · ' + user.nickname : '';
+  $('ruleDetail').open = false;
+  $('sheet').showModal();
+};
+$('rules').onclick = () => {
+  $('settings').click();
+  $('ruleDetail').open = true;
+};
+$('closeSheet').onclick = () => $('sheet').close();
+screen('login');
+$('loginBtn').disabled = true;
+try {
+  demo = (await (await fetch('./mode.json', { cache: 'no-store' })).json()).practice === true;
+} catch {
+  /* 原四人联网服务没有模式标识 */
+}
+$('credentials').hidden = demo;
+$('demoNote').hidden = $('demoModes').hidden = !demo;
+$('loginTitle').textContent = demo ? '本机练习桌' : '登录牌桌';
+$('loginBtn').textContent = demo ? '一人试玩' : '登录';
+$('loginBtn').disabled = false;
+if (token) connect({ token });

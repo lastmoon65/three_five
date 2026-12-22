@@ -1,5 +1,7 @@
 # 规则引擎接口契约（game.mjs）
 
+> 历史设计记录。当前玩法与验收以 [统一规则 V10](../红心对决-核心玩法规则V10.md) 为准。
+
 - 版本：v1（2026-08-03）
 - 定位：纯 ES Module，无 DOM、无 Node 内置模块依赖，浏览器 `<script type="module">` 与 Node 均可直接 import；持有全部对局状态，方法内部校验合法性；不关心 UI/网络。
 - 文件：`game/game.mjs`；根目录可加最小 `package.json`（`{"type":"module"}`）。

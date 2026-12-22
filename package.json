@@ -1,15 +1,15 @@
-﻿{
-    "name":  "hongxin-duijue",
-    "private":  true,
-    "type":  "module",
-    "scripts":  {
-                    "smoke":  "node game/smoke.mjs",
-                    "test":  "node --test test/engine.test.mjs",
-                    "start":  "node server.mjs",
-                    "net":  "node net-server.mjs",
-                    "test:net":  "node --test test/net-server.test.mjs"
-                },
-    "dependencies":  {
-                         "ws":  "^8.21.1"
-                     }
+{
+  "name": "hongxin-duijue",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node game/smoke.mjs",
+    "test": "node --test test/consistency.test.mjs test/engine.test.mjs test/four-clear.test.mjs test/game-net.test.mjs test/game-net6.test.mjs test/game6.test.mjs test/heart-main.test.mjs test/input-validation.test.mjs test/mobile-rules.test.mjs test/net-server.test.mjs test/reveal-sim.test.mjs test/reveal-suit.test.mjs test/room.test.mjs test/room6.test.mjs test/rounds.test.mjs test/rule-order.test.mjs test/table6.test.mjs test/throw-fallback.test.mjs test/throw-reveal.test.mjs",
+    "start": "node server.mjs",
+    "net": "node net-server.mjs",
+    "test:net": "node --test test/net-server.test.mjs test/room.test.mjs test/game-net.test.mjs test/game-net6.test.mjs test/room6.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.21.1"
+  }
 }

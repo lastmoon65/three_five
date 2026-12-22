@@ -1,11 +1,11 @@
 // test/room.test.mjs — M2 房间契约测试
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { startNetServer } from '../net-server.mjs';
+import { startTestServer } from './fixtures.mjs';
 
 let app, port;
 const sockets = [];
-before(async () => { app = await startNetServer({ port: 0 }); port = app.port; });
+before(async () => { app = await startTestServer({ port: 0 }); port = app.port; });
 after(async () => {
   for (const s of sockets) { try { s.close(); } catch { /* 忽略 */ } }
   await new Promise((r) => setTimeout(r, 150));
@@ -53,7 +53,7 @@ function waitUntil(inbox, predicate, timeout = 2500) {
 
 async function login(name) {
   const c = await connect();
-  send(c.ws, { type: 'auth', data: { username: name, password: '123456' } });
+  send(c.ws, { type: 'auth', data: { username: name, password: 'local-test-only' } });
   const ok = await waitMsg(c.inbox, 'auth_ok');
   return { ws: c.ws, inbox: c.inbox, token: ok.data.token, user: ok.data.user.username };
 }
@@ -125,6 +125,7 @@ test('非房主离开后席位释放', async () => {
   send(b.ws, { type: 'leave_room' });
   const ma = await waitUntil(a.inbox, (m) => m.type === 'room_updated' && m.data.seats.filter(Boolean).length === 1);
   assert.equal(ma.data.seats[1], null);
+  assert.equal((await waitMsg(b.inbox,'room_left')).data.roomId,created.data.roomId);
 });
 
 test('房主离开：全员收到 room_dissolved', async () => {
