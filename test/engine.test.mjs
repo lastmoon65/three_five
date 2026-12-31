@@ -377,7 +377,7 @@ test('真杠领出：可被更大真杠压，跟杠可选', () => {
   assert.equal(g.state().trick.dimension, 'true_kong');
   // 座位3 有 KKKK -> 可选跟杠压过
   g.play(['spade_K', 'club_K', 'diamond_K', 'heart_K']);
-  // 座位2 有 4444 但点数小 -> 选择垫任意 4 张（跟杠可选）
+  // 座位2 有 4444 但点数小 -> 跟出真杠 4，不能压过真杠 K
   g.play(['spade_4', 'club_4', 'diamond_4', 'heart_4']);
   // 座位1 垫 4 张
   g.play(['spade_2', 'club_2', 'diamond_2', 'club_A']);

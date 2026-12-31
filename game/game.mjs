@@ -4,7 +4,7 @@
 const RANKS = ['3','4','5','6','7','8','9','10','J','Q','K','A','2'];
 const SUITS = ['spade','heart','club','diamond'];
 const POINT_MAP = { '5':5, '10':10, 'K':10 };
-// 真杠按点数比较。单牌的 2 和 J 仍按常主牌力比较。
+// 同类杠按点数比较。单牌的 2 和 J 仍按常主牌力比较。
 export const TRUE_KONG_RANK_VALUE = { '2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'10':10,J:11,Q:12,K:13,A:14 };
 const HEART_MAIN_POWER = { A:214,K:213,Q:212,'10':210,'9':209,'8':208,'7':207,'6':206,'5':205,'4':204,'3':203 };
 const SUB_POWER = { A:114,K:113,Q:112,'10':110,'9':109,'8':108,'7':107,'6':106,'5':105,'4':104,'3':103 };
@@ -52,10 +52,80 @@ export function followSuit(c) {
   return c.suit;
 }
 
-function isFakeKong(cards) {
+// 判杠按实体牌，真杠和假杠都不得复用亮番及交换牌。
+// 同一组四门 4 只有领出时才叫四清，跟杠时按真杠 4 比较。
+export function describeKong(game, cards, leading = false) {
+  if (cards.length !== 4 || new Set(cards.map(c => c.id)).size !== 4) return null;
+  if (game && (game.hasTributed(cards) || cards.some(c => game.isRevealed(c)))) return null;
+  const rank = cards[0].rank;
+  if (sameRank(cards)) {
+    const clear = leading && rank === '4' && new Set(cards.map(c => c.suit)).size === 4;
+    return { dimension: clear ? 'four_clear' : 'true_kong', rank };
+  }
+  const q = cards.find(c => c.suit === 'spade' && c.rank === 'Q');
+  if (!q) return null;
+  const rest = cards.filter(c => c.id !== q.id);
+  if (rest[0].rank === 'Q' || !sameRank(rest)) return null;
+  return { dimension: 'fake_kong', rank: rest[0].rank };
+}
+
+export function kongChoices(game, hand, leading) {
+  const groups = new Map();
+  const queens = [];
+  for (const c of hand) {
+    if (game.isRevealed(c) || game.tributed.has(c.id)) continue;
+    if (c.suit === 'spade' && c.rank === 'Q') queens.push(c);
+    if (!groups.has(c.rank)) groups.set(c.rank, []);
+    groups.get(c.rank).push(c);
+  }
+  const out = [];
+  function add(cards) {
+    const kind = describeKong(game, cards, leading);
+    if (kind) out.push({ cardIds: cards.map(c => c.id), dimension: kind.dimension });
+  }
+  for (const [rank, cards] of groups) {
+    if (cards.length >= 4) for (const four of combosOf(cards, 4)) add(four);
+    if (rank !== 'Q' && cards.length >= 3) {
+      for (const q of queens) for (const three of combosOf(cards, 3)) add([q, ...three]);
+    }
+  }
+  return out;
+}
+
+// 整杠可直接跟。普通垫牌看最初的领出，真杠先主、假杠先副。
+export function kongResponseLegal(game, cards, dimension, need = null) {
   if (cards.length !== 4) return false;
-  const rest = cards.filter(c => c.id !== 'spade_Q');
-  return rest.length === 3 && sameRank(rest);
+  const mainFirst = dimension === 'true_kong';
+  if (need === null) {
+    const hand = mainFirst ? game.handMain(game.currentSeat) : game.handSub(game.currentSeat);
+    need = Math.min(4, hand.length);
+  }
+  const have = cards.filter(c => (isMain(c) || game.isRevealed(c)) === mainFirst).length;
+  return have === need || !!describeKong(game, cards);
+}
+
+export function kongResponses(game, dimension) {
+  const hand = game.hands[game.currentSeat];
+  const preferred = dimension === 'true_kong' ? game.handMain(game.currentSeat) : game.handSub(game.currentSeat);
+  const need = Math.min(4, preferred.length);
+  return combosOf(hand, 4)
+    .filter(cards => kongResponseLegal(game, cards, dimension, need))
+    .map(cards => ({ cardIds: cards.map(c => c.id), dimension }));
+}
+
+export function kongWinner(game, plays) {
+  let winner = plays[0].seat;
+  let best = 0;
+  for (const p of plays) {
+    const kind = describeKong(game, p.cardIds.map(id => game.cardById(id)));
+    if (!kind) continue;
+    const value = (kind.dimension === 'true_kong' ? 20 : 0) + TRUE_KONG_RANK_VALUE[kind.rank];
+    if (value > best) {
+      best = value;
+      winner = p.seat;
+    }
+  }
+  return winner;
 }
 
 export function sameRank(cards) { return cards.length > 0 && cards.every(c => c.rank === cards[0].rank); }
@@ -96,9 +166,7 @@ export function commitLead(g, ids, newTrick) {
 
 // 联网领出提示只列本人的单牌和完整牌型，不能用其他人的手牌筛选提示。
 export function leadChoices(g,out,includeThrows){
- if (!includeThrows) return dedupe(out).filter(({cardIds}) =>
-   cardIds.length === 1 || !g.hasTributed(cardIds.map(id => g.cardById(id)))
- );
+ if (!includeThrows) return dedupe(out);
  const groups=new Map();
  for(const c of g.hands[g.currentSeat]){
    const key=category(g,c);
@@ -124,6 +192,35 @@ export function leadChoices(g,out,includeThrows){
  return choices;
 }
 
+// 只给已落桌的牌生成新事件。重连和其他状态广播不携带语音。
+export function playCall(game, trick) {
+  if (!trick?.plays?.length) return null;
+  const { plays, dimension } = trick;
+  const last = plays.at(-1);
+  const seat = last.seat;
+  if (plays.length === 1) {
+    if (dimension !== 'single') return { seat, key: dimension };
+    const { suit, rank } = game.cardById(last.cardIds[0]);
+    return { seat, key: suit + '_' + rank };
+  }
+  if (dimension === 'four_clear') return { seat, key: 'follow' };
+  const winner = (part) => {
+    if (dimension === 'single') return game.resolveSingle(part);
+    if (dimension === 'throw') return game.resolveThrow(part);
+    return game.resolveKong(part);
+  };
+  if (winner(plays) !== seat) return { seat, key: 'follow' };
+  if (dimension === 'single' || dimension === 'throw') {
+    const previous = winner(plays.slice(0, -1));
+    const main = (play) => play.cardIds.some(id => {
+      const card = game.cardById(id);
+      return isMain(card) || game.isRevealed(card);
+    });
+    if (main(last) && !main(plays.find(p => p.seat === previous))) return { seat, key: 'trump' };
+  }
+  return { seat, key: 'beat' };
+}
+
 export function highestTribute(game, seat, nonScoringOnly) {
   // 服务端手牌保持发牌顺序。并列时保留在前的那张，客户端理牌不影响选择。
   let best = null;
@@ -143,30 +240,51 @@ export function resetReveals(g) {
   g.tributeOutcome='';
   g.extraDone=false;
 }
-export function revealChoices(g,seat){
-  if(g.phase==='reveal'){
-    if(g.revealDone[seat])return [];
-  }else if(g.phase!=='bury'||seat!==g.dealerIndex||g.extraDone)return [];
-  const out=[];
-  for(const [rank,level] of [['5','wu'],['3','san']]){
-    const cards=g.hands[seat].filter(c=>c.rank===rank && !g.tributed.has(c.id) && !g.reveals.some(r=>r.cardIds.includes(c.id)));
-    if(cards.length>=3)out.push({level,cardIds:cards.slice(0,3).map(c=>c.id)});
+export function revealChoices(g, seat) {
+  if (g.phase === 'reveal') {
+    if (g.revealDone[seat]) return [];
+  } else if (g.phase !== 'bury' || seat !== g.dealerIndex || g.extraDone) return [];
+  const out = [];
+  for (const [rank, level] of [['5', 'wu'], ['3', 'san']]) {
+    const cards = g.hands[seat].filter(c =>
+      c.rank === rank && !g.tributed.has(c.id) && !g.isRevealed(c)
+    );
+    // 只给本人发送不重叠的默认分组。每组三张，保留原手牌顺序。
+    for (let i = 0; i + 3 <= cards.length; i += 3) {
+      const group = { level, cardIds: cards.slice(i, i + 3).map(c => c.id) };
+      out.push(group);
+    }
+  }
+  if (g.players.length === 6 && out.length > 1) {
+    return [{ level: 'multi', groups: out, cardIds: out.flatMap(group => group.cardIds) }];
   }
   return out;
 }
-function recordReveal(g,seat,ids,extra){
- if(!Array.isArray(ids)||ids.length!==3||new Set(ids).size!==3)throw new Error('REVEAL_NEED_3');
- if(ids.some(id=>!g.handIds(seat).includes(id)))throw new Error('CARD_NOT_IN_HAND');
- const cards=ids.map(id=>g.cardById(id));
- if(!sameRank(cards))throw new Error('REVEAL_SAME_RANK');
- const level=cards[0].rank==='5'?'wu':cards[0].rank==='3'?'san':null;
- if(!level)throw new Error('REVEAL_RANK_35');
- if(g.hasTributed(cards))throw new Error('REVEAL_TRIBUTED');
- if(ids.some(id=>g.reveals.some(r=>r.cardIds.includes(id))))throw new Error('REVEAL_ALREADY_USED');
- const record={seat,level,cardIds:ids.slice(),extra};
- for(const c of cards)g.revealed.set(c.id,level==='san'?996:c.suit==='diamond'?1000:998);
- g.reveals.push(record);
- g.effectiveReveal=record;
+
+function recordReveal(g, seat, ids, extra) {
+  // 兼容单组三张。六人允许一次提交多组，所有实体都通过校验后才改变牌力。
+  const limit = g.players.length === 6 ? 12 : 3;
+  if (!Array.isArray(ids) || ids.length < 3 || ids.length > limit ||
+      ids.length % 3 || new Set(ids).size !== ids.length) throw new Error('REVEAL_NEED_3');
+  const owned = new Set(g.handIds(seat));
+  if (ids.some(id => !owned.has(id))) throw new Error('CARD_NOT_IN_HAND');
+  const cards = ids.map(id => g.cardById(id));
+  if (g.hasTributed(cards)) throw new Error('REVEAL_TRIBUTED');
+  if (cards.some(c => g.isRevealed(c))) throw new Error('REVEAL_ALREADY_USED');
+  const groups = [];
+  for (let i = 0; i < cards.length; i += 3) {
+    const three = cards.slice(i, i + 3);
+    if (!sameRank(three)) throw new Error('REVEAL_SAME_RANK');
+    const rank = three[0].rank;
+    if (rank !== '3' && rank !== '5') throw new Error('REVEAL_RANK_35');
+    groups.push({ seat, level: rank === '3' ? 'san' : 'wu', cardIds: ids.slice(i, i + 3), extra });
+  }
+  // 单次亮满的限制在服务端执行，不能提交其中一组后把同点四张另作杠。
+  if (g.players.length === 6 && ids.length !== revealChoices(g, seat)[0]?.cardIds.length)
+    throw new Error('REVEAL_ALL_GROUPS');
+  for (const c of cards) g.revealed.set(c.id, c.rank === '3' ? 996 : c.suit === 'diamond' ? 1000 : 998);
+  g.reveals.push(...groups);
+  g.effectiveReveal = groups.at(-1);
 }
 export function submitReveal(g,seat,ids){
  if(g.phase!=='reveal')throw new Error('BAD_PHASE');
@@ -177,7 +295,9 @@ export function submitReveal(g,seat,ids){
  g.revealIdx++;
  const next=g.revealOrder.find(s=>!g.revealDone[s]);
  if(next!=null){g.currentSeat=next;return;}
- g.rebellionLevel=g.reveals.filter(r=>r.seat%2!==g.dealerIndex%2).length;
+ g.rebellionLevel = new Set(g.reveals
+   .filter(r => !r.extra && r.seat % 2 !== g.dealerIndex % 2)
+   .map(r => r.seat)).size;
  g.rebellion=g.rebellionLevel>0;
  const plan=g.tributePlan;
  // 重发后必须重新裁定免贡，不能沿用本次已减免的进贡档。
@@ -382,8 +502,8 @@ export class Game {
     const n = cards.length;
     if (!n || new Set(cardIds).size !== n) return { ok: false, reason: 'BAD_LEAD' };
     if (n === 1) return { ok: true, dimension: 'single' };
-    if (n === 4 && !this.hasTributed(cards) && sameRank(cards)) return { ok: true, dimension: cards[0].rank === '4' ? 'four_clear' : 'true_kong' };
-    if (!this.hasTributed(cards) && isFakeKong(cards)) return { ok: true, dimension: 'fake_kong' };
+    const kong = describeKong(this, cards, true);
+    if (kong) return { ok: true, dimension: kong.dimension };
     return checkThrow(this,cards);
   }
 
@@ -406,15 +526,7 @@ export class Game {
       if (cards.length !== n) return false;
       return this.throwResponseOk(cards);
     }
-    if (dim === 'fake_kong') {
-      if (cards.length === 4 && sameRank(cards) && !this.hasTributed(cards)) return true;
-      if (this.hands[this.currentSeat].length < 4) return cards.length === this.hands[this.currentSeat].length;
-      if (cards.length !== 4) return false;
-      const handSub = this.handSub(this.currentSeat).length;
-      const respSub = cards.filter(c => !(isMain(c) || this.isRevealed(c))).length;
-      return handSub >= 4 ? respSub === 4 : respSub === handSub;
-    }
-    if (dim === 'true_kong') return cards.length === Math.min(4, this.hands[this.currentSeat].length);
+    if (dim === 'fake_kong' || dim === 'true_kong') return kongResponseLegal(this, cards, dim);
     if (dim === 'four_clear') return this.fourClearOk(cards);
     return false;
   }
@@ -423,7 +535,7 @@ export class Game {
   fourClearOk(cards) {
     if (cards.length !== 4) return false;
     const hand = this.hands[this.currentSeat];
-    if (!hand.some(c => c.points) && !this.hasTributed(cards) && (sameRank(cards) || isFakeKong(cards))) return true;
+    if (!hand.some(c => c.points) && describeKong(this, cards)) return true;
     const priority = c => c.points || (isMain(c) || this.isRevealed(c) ? 1 : 0);
     const lowest = Math.min(...cards.map(priority));
     return hand.every(c => priority(c) <= lowest || cards.includes(c));
@@ -462,20 +574,7 @@ export class Game {
     if (t.plays.length === 0 || t.plays.length === 4) {
       const out = [];
       for (const c of hand) out.push({ cardIds: [c.id], dimension: 'single' });
-      const q = hand.find(c => c.id === 'spade_Q');
-      if (q) {
-        const byRank = {};
-        for (const c of hand) if (c.rank !== 'Q') (byRank[c.rank] ||= []).push(c);
-        for (const list of Object.values(byRank)) {
-          if (list.length < 3) continue;
-          for (const three of combosOf(list, 3)) out.push({ cardIds: [q.id, ...three.map(c => c.id)], dimension: 'fake_kong' });
-        }
-      }
-      const byRank = {};
-      for (const c of hand) (byRank[c.rank] ||= []).push(c);
-      for (const list of Object.values(byRank)) {
-        if (list.length === 4) out.push({ cardIds: list.map(c => c.id), dimension: list[0].rank === '4' ? 'four_clear' : 'true_kong' });
-      }
+      out.push(...kongChoices(this, hand, true));
       return leadChoices(this,out,includeThrows);
     }
     const dim = t.dimension;
@@ -487,12 +586,8 @@ export class Game {
       const n = t.plays[0].cardIds.length;
       if (hand.length < n) out.push({ cardIds: hand.map(c => c.id), dimension: 'throw' });
       else for (const comb of combosOf(hand, n)) if (this.throwResponseOk(comb)) out.push({ cardIds: comb.map(c => c.id), dimension: 'throw' });
-    } else if (dim === 'fake_kong') {
-      if (hand.length < 4) out.push({ cardIds: hand.map(c => c.id), dimension: 'fake_kong' });
-      else for (const comb of combosOf(hand, 4)) if (this.responseLegal(comb.map(c => c.id))) out.push({ cardIds: comb.map(c => c.id), dimension: 'fake_kong' });
-    } else if (dim === 'true_kong') {
-      if (hand.length < 4) out.push({ cardIds: hand.map(c => c.id), dimension: 'true_kong' });
-      else for (const comb of combosOf(hand, 4)) out.push({ cardIds: comb.map(c => c.id), dimension: 'true_kong' });
+    } else if (dim === 'fake_kong' || dim === 'true_kong') {
+      return kongResponses(this, dim);
     } else if (dim === 'four_clear') {
       for (const comb of combosOf(hand, 4)) {
         if (this.fourClearOk(comb)) out.push({ cardIds: comb.map(c => c.id), dimension: 'four_clear' });
@@ -513,8 +608,9 @@ export class Game {
     const dim = t.dimension;
     if (dim === 'single') return { count: 1, allowed: choices.map(p => p.cardIds[0]), dimension: 'single' };
     if (dim === 'throw') return { count: Math.min(t.plays[0].cardIds.length, this.hands[seat].length), allowed: [...new Set(choices.flatMap(p => p.cardIds))], dimension: 'throw' };
-    if (dim === 'fake_kong') return { count: Math.min(4, this.hands[seat].length), allowed: [...new Set(choices.flatMap(p => p.cardIds))], dimension: 'fake_kong' };
-    if (dim === 'true_kong') return { count: Math.min(4, this.hands[seat].length), allowed: this.handIds(seat), dimension: 'true_kong' };
+    if (dim === 'fake_kong' || dim === 'true_kong') {
+      return { count: 4, allowed: [...new Set(choices.flatMap(p => p.cardIds))], dimension: dim };
+    }
     if (dim === 'four_clear') {
       return { count: 4, allowed: [...new Set(choices.flatMap(p => p.cardIds))], dimension: 'four_clear' };
     }
@@ -597,14 +693,7 @@ export class Game {
   }
 
   resolveKong(plays) {
-    const kongs = plays.map((p, i) => {
-      const cards = p.cardIds.map(id => this.cardById(id));
-      return sameRank(cards) && cards.length === 4 && !this.hasTributed(cards) ? { i, rank: cards[0].rank } : null;
-    }).filter(Boolean);
-    if (kongs.length === 0) return plays[0].seat;
-    let best = kongs[0];
-    for (const k of kongs) if (TRUE_KONG_RANK_VALUE[k.rank] > TRUE_KONG_RANK_VALUE[best.rank]) best = k;
-    return plays[best.i].seat;
+    return kongWinner(this, plays);
   }
 
   finishRound() {

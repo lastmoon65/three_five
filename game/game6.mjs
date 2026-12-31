@@ -16,8 +16,7 @@ import {
   isChangZhu,
   isMain,
   followSuit,
-  TRUE_KONG_RANK_VALUE,
-  sameRank,
+  describeKong, kongWinner, kongChoices, kongResponseLegal, kongResponses,
   combosOf,
   dedupe,
   shuffle,
@@ -68,19 +67,7 @@ function sameIdSet(cards, ids) {
 
 /** 两副牌杠/四清判定：花色+点数，id 带副序号。未凑齐四门的四张 4 为真杠。 */
 export function kongDimension6(cards) {
-  if (cards.length !== 4) return null;
-  if (sameRank(cards)) {
-    if (cards[0].rank === '4') {
-      const suits = new Set(cards.map((c) => c.suit));
-      if (suits.size === 4) return 'four_clear';
-    }
-    return 'true_kong';
-  }
-  const q = cards.find((c) => c.suit === 'spade' && c.rank === 'Q');
-  if (!q) return null;
-  const rest = cards.filter((c) => c.id !== q.id);
-  if (rest.length === 3 && sameRank(rest) && rest[0].rank !== 'Q') return 'fake_kong';
-  return null;
+  return describeKong(null, cards, true)?.dimension ?? null;
 }
 
 export class Game6 {
@@ -181,8 +168,7 @@ export class Game6 {
   revealCount() { return new Set(this.reveals.map((r) => r.seat)).size; }
   hasTributed(cards) { return cards.some((c) => this.tributed.has(c.id)); }
   comboDimension(cards) {
-    if (this.hasTributed(cards)) return null;
-    return kongDimension6(cards);
+    return describeKong(this, cards, true)?.dimension ?? null;
   }
 
   legalReveals(seat=this.currentSeat) { return revealChoices(this,seat); }
@@ -315,10 +301,8 @@ export class Game6 {
     const n = cards.length;
     if (n === 0 || new Set(cardIds).size !== n) return { ok: false, reason: 'BAD_LEAD' };
     if (n === 1) return { ok: true, dimension: 'single' };
-    if (n === 4) {
-      const dimension = this.comboDimension(cards);
-      if (dimension) return { ok: true, dimension };
-    }
+    const kong = describeKong(this, cards, true);
+    if (kong) return { ok: true, dimension: kong.dimension };
     return checkThrow(this,cards);
   }
 
@@ -393,18 +377,7 @@ export class Game6 {
       if (cards.length !== n) return false;
       return this.throwResponseOk(cards);
     }
-    if (dim === 'fake_kong') {
-      if (sameRank(cards) && cards.length === 4 && !this.hasTributed(cards)) return true;
-      if (this.hands[this.currentSeat].length < 4) return cards.length === this.hands[this.currentSeat].length;
-      if (cards.length !== 4) return false;
-      const handSub = this.handSub(this.currentSeat).length;
-      const respSub = cards.filter((c) => !this.isMainOrRevealed(c)).length;
-      return handSub >= 4 ? respSub === 4 : respSub === handSub;
-    }
-    if (dim === 'true_kong') {
-      // 跟真杠可垫任意四张。含贡牌的同点组合只能垫，resolveKong 会排除它。
-      return cards.length === Math.min(4, this.hands[this.currentSeat].length);
-    }
+    if (dim === 'fake_kong' || dim === 'true_kong') return kongResponseLegal(this, cards, dim);
     if (dim === 'four_clear') {
       return this.fourClearCombos(this.currentSeat).some((comb) => sameIdSet(cards, comb.map((c) => c.id)));
     }
@@ -419,29 +392,7 @@ export class Game6 {
     if (t.plays.length === 0 || t.plays.length === N) {
       const out = [];
       for (const c of hand) out.push({ cardIds: [c.id], dimension: 'single' });
-      const qs = hand.filter((c) => c.suit === 'spade' && c.rank === 'Q');
-      for (const q of qs) {
-        const byRank = {};
-        for (const c of hand) if (c.id !== q.id && c.rank !== 'Q') (byRank[c.rank] ||= []).push(c);
-        for (const list of Object.values(byRank)) {
-          if (list.length < 3) continue;
-          for (const three of combosOf(list, 3)) {
-            const cards = [q, ...three];
-            if (this.hasTributed(cards)) continue;
-            out.push({ cardIds: cards.map((c) => c.id), dimension: 'fake_kong' });
-          }
-        }
-      }
-      const byRank = {};
-      for (const c of hand) (byRank[c.rank] ||= []).push(c);
-      for (const list of Object.values(byRank)) {
-        if (list.length < 4) continue;
-        for (const four of combosOf(list, 4)) {
-          if (this.hasTributed(four)) continue;
-          const dim = kongDimension6(four);
-          if (dim) out.push({ cardIds: four.map((c) => c.id), dimension: dim });
-        }
-      }
+      out.push(...kongChoices(this, hand, true));
       return leadChoices(this,out,includeThrows);
     }
     const dim = t.dimension;
@@ -453,17 +404,8 @@ export class Game6 {
       const n = t.plays[0].cardIds.length;
       if (hand.length < n) out.push({ cardIds: hand.map((c) => c.id), dimension: 'throw' });
       else for (const comb of combosOf(hand, n)) if (this.throwResponseOk(comb)) out.push({ cardIds: comb.map((c) => c.id), dimension: 'throw' });
-    } else if (dim === 'fake_kong') {
-      if (hand.length < 4) out.push({ cardIds: hand.map((c) => c.id), dimension: 'fake_kong' });
-      else for (const comb of combosOf(hand, 4)) if (this.responseLegal(comb.map((c) => c.id))) out.push({ cardIds: comb.map((c) => c.id), dimension: 'fake_kong' });
-    } else if (dim === 'true_kong') {
-      if (hand.length < 4) out.push({ cardIds: hand.map((c) => c.id), dimension: 'true_kong' });
-      else {
-        for (const comb of combosOf(hand, 4)) {
-          const ids = comb.map((c) => c.id);
-          if (this.responseLegal(ids)) out.push({ cardIds: ids, dimension: 'true_kong' });
-        }
-      }
+    } else if (dim === 'fake_kong' || dim === 'true_kong') {
+      return kongResponses(this, dim);
     } else if (dim === 'four_clear') {
       for (const comb of this.fourClearCombos(seat)) out.push({ cardIds: comb.map((c) => c.id), dimension: 'four_clear' });
     }
@@ -482,8 +424,9 @@ export class Game6 {
     const dim = t.dimension;
     if (dim === 'single') return { count: 1, allowed: choices.map((p) => p.cardIds[0]), dimension: 'single' };
     if (dim === 'throw') return { count: t.plays[0].cardIds.length, allowed: [...new Set(choices.flatMap((p) => p.cardIds))], dimension: 'throw' };
-    if (dim === 'fake_kong') return { count: 4, allowed: [...new Set(choices.flatMap((p) => p.cardIds))], dimension: 'fake_kong' };
-    if (dim === 'true_kong') return { count: 4, allowed: this.handIds(seat), dimension: 'true_kong' };
+    if (dim === 'fake_kong' || dim === 'true_kong') {
+      return { count: 4, allowed: [...new Set(choices.flatMap(p => p.cardIds))], dimension: dim };
+    }
     if (dim === 'four_clear') {
       const plays = choices;
       return {
@@ -618,14 +561,7 @@ export class Game6 {
   }
 
   resolveKong(plays) {
-    const kongs = plays.map((p, i) => {
-      const cards = p.cardIds.map((id) => this.cardById(id));
-      return sameRank(cards) && cards.length === 4 && !this.hasTributed(cards) ? { i, rank: cards[0].rank } : null;
-    }).filter(Boolean);
-    if (kongs.length === 0) return plays[0].seat;
-    let best = kongs[0];
-    for (const k of kongs) if (TRUE_KONG_RANK_VALUE[k.rank] > TRUE_KONG_RANK_VALUE[best.rank]) best = k;
-    return plays[best.i].seat;
+    return kongWinner(this, plays);
   }
 
   finishRound() {

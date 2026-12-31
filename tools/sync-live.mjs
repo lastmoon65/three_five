@@ -16,6 +16,7 @@ const FILES = [
   'public-net/style.css',
   'public-net/game.css', 'public-net/stack.css',
   'public-net/hand.js', 'public-net/table.js', 'public-net/motion.js',
+  'public-net/voices.js', 'public-net/voice-map.js', 'public-net/calls.mp3',
   'public-net/dealer.svg', 'public-net/heart.svg',
   '红心对决-核心玩法规则V10.md',
 ];

@@ -53,6 +53,7 @@ function markFan(node, c) {
   if (!c.fan) return;
   const label = c.fan === 'wu' ? '五番' : '三番';
   node.classList.add('fan-card');
+  node.dataset.fan = c.fan;
   node.append(el('i', 'fan-mark', label));
   node.setAttribute('aria-label', node.getAttribute('aria-label') + '，' + label);
 }
@@ -79,7 +80,7 @@ function phaseName(g) {
   return g.phase === 'tribute' && g.tributeState.step === 'give' ? '进贡' : phases[g.phase];
 }
 // The enlarged view uses the same public plays as the table.
-function drawReview(g, tab) {
+function drawReview(g, tab, focusSeat) {
   const last = g.lastTrick,
     now = g.trick?.winnerSeat == null && g.trick?.plays.length ? g.trick : null;
   const pages = {
@@ -97,7 +98,9 @@ function drawReview(g, tab) {
   const panel = $('readout');
   panel.replaceChildren();
   if (tab === 'Fan') {
-    for (const r of g.reveals) {
+    const groups = [...g.reveals].sort((a, b) =>
+      Number(b.seat === focusSeat) - Number(a.seat === focusSeat));
+    for (const r of groups) {
       const row = el('div', 'read-row'),
         who = el('div', 'reader'),
         cards = el('div', 'read-cards');
@@ -105,7 +108,19 @@ function drawReview(g, tab) {
         el('strong', '', names(g, r.seat)),
         el('small', '', (r.extra ? '补亮 · ' : '') + (r.level === 'wu' ? '五番' : '三番')),
       );
-      cards.append(...r.cards.map(pip));
+      row.dataset.seat = r.seat;
+      if (r.seat === focusSeat) row.classList.add('fan-focus');
+      who.append(el('small', 'fan-left', '剩 ' + r.remainingIds.length + ' 张'));
+      for (const c of r.cards) {
+        const card = pip(c);
+        if (!r.remainingIds.includes(c.id)) {
+          const status = g.bottom.some(b => b.id === c.id) ? '已埋' : '已出';
+          card.classList.add('fan-spent');
+          card.querySelector('.fan-mark').textContent = status;
+          card.setAttribute('aria-label', card.getAttribute('aria-label') + '，' + status);
+        }
+        cards.append(card);
+      }
       row.append(who, cards);
       panel.append(row);
     }
@@ -132,6 +147,8 @@ function drawReview(g, tab) {
         el('strong', '', names(g, p.seat)),
         el('small', '', p.seat === t.winnerSeat ? '收墩' : j === 0 ? '领出' : '第 ' + (j + 1) + ' 家'),
       );
+      if (p.kong && p.kong.dimension !== 'four_clear')
+        who.append(el('small', '', kinds[p.kong.dimension] + ' ' + p.kong.rank));
       const group = el('div', 'read-cards');
       group.append(...p.cards.map(pip));
       if (p.seat === t.winnerSeat) row.classList.add('winner');
@@ -141,6 +158,46 @@ function drawReview(g, tab) {
   }
   return tab;
 }
+// 按剩余张数折叠，不把拆开的三张仍算作一整组。
+function seatPortrait(g, i) {
+  const cards = g.reveals.filter(r => r.seat === i)
+    .flatMap(r => r.cards.filter(c => r.remainingIds.includes(c.id)));
+  if (!cards.length) return avatar(i);
+
+  const button = el('button', 'seat-fans');
+  button.type = 'button';
+  button.dataset.seat = i;
+  button.setAttribute('aria-haspopup', 'dialog');
+  const strip = el('span', 'fan-strip');
+  const levels = ['san', 'wu'].filter(level => cards.some(c => c.fan === level));
+  const labels = [];
+  for (const level of levels) {
+    const remaining = cards.filter(c => c.fan === level);
+    const name = level === 'wu' ? '五番' : '三番';
+    const count = remaining.length;
+    const group = el('span', 'fan-group');
+    group.dataset.fan = level;
+    group.dataset.count = count;
+    labels.push(name + '剩' + count + '张');
+    if (levels.length === 1 && count <= 3) {
+      for (const card of remaining) {
+        const face = mini(card);
+        face.dataset.id = card.id;
+        group.append(face);
+      }
+    } else {
+      group.classList.add('fan-total');
+      group.textContent = levels.length === 1
+        ? name + ' ' + count + '张'
+        : (level === 'wu' ? '5' : '3') + '×' + count;
+    }
+    strip.append(group);
+  }
+  button.setAttribute('aria-label', names(g, i) + '，' + labels.join('，') + '，查看亮牌');
+  button.append(avatar(i), strip);
+  return button;
+}
+
 function seatView(g, seat) {
   const i = seat.seatId,
     pos = position(g, i);
@@ -153,7 +210,7 @@ function seatView(g, seat) {
   const info = el('div', 'seat-info');
   const left = g.handCounts[i] - cardsOnTable(g, i).length;
   info.append(who, el('small', '', seat.connected ? role + ' · ' + left : '离线'));
-  div.append(avatar(i), info);
+  div.append(seatPortrait(g, i), info);
   if (i === g.dealerIndex) div.append(el('b', 'dealer', '庄'));
   if (turn) {
     const arrow = el('span', 'turn-arrow', '▼');
@@ -224,25 +281,6 @@ function drawTable(g) {
     if (g.phase === 'reveal' && g.redealCount)
       center.append(el('small', '', '本副重发 · ' + tribute[g.tributePlan]));
   }
-  const log = $('revealLog');
-  log.hidden = !g.reveals.length || g.phase === 'round_end';
-  log.replaceChildren(
-    ...g.reveals.map((r) => {
-      const group = el('span', 'fan-group');
-      group.append(
-        el('b', '', names(g, r.seat)),
-        el('em', '', (r.extra ? '补' : '') + (r.level === 'wu' ? '五番' : '三番')),
-      );
-      for (const c of r.cards) {
-        const tag = mini(c);
-        tag.dataset.id = c.id;
-        group.append(tag);
-      }
-
-      return group;
-    }),
-  );
-  if (log.childElementCount) log.scrollLeft = log.scrollWidth;
   $('bottomBar').hidden = !g.bottom.length;
   $('bottomBar').replaceChildren(el('small', '', '底牌'), playCards(g.bottom));
   const end = g.phase === 'round_end';
@@ -265,6 +303,7 @@ function drawTable(g) {
 export function tableController(send) {
   const layout = handLayout($('gHand'), $('lens'));
   let tab,
+    focusSeat,
     custom = [],
     orderKey,
     organizing = false,
@@ -282,12 +321,17 @@ export function tableController(send) {
     picked = [];
     controls();
   };
-  $('revealLog').onclick = () => {
-    tab = drawReview(g, 'Fan');
+  $('table').addEventListener('click', (event) => {
+    const target = event.target.closest('.seat-fans');
+    if (!target || !g) return;
+    focusSeat = Number(target.dataset.seat);
+    tab = drawReview(g, 'Fan', focusSeat);
     $('review').showModal();
-  };
+    $('review').scrollTop = 0;
+  });
   function openReview() {
     if (!g || $('showPlays').hidden) return;
+    focusSeat = undefined;
     tab = drawReview(g, null);
     $('review').showModal();
     $('review').scrollTop = 0;
@@ -296,7 +340,7 @@ export function tableController(send) {
   $('closeReview').onclick = () => $('review').close();
   for (const key of ['Now', 'Last', 'Bottom', 'Fan'])
     $('review' + key).onclick = () => {
-      tab = drawReview(g, key);
+      tab = drawReview(g, key, focusSeat);
     };
 
   let g,
@@ -305,7 +349,7 @@ export function tableController(send) {
   function render(snapshot, resume) {
     const old = g,
       origins = selectedOrigins();
-    if (old && old.roundNo !== snapshot.roundNo) $('review').close();
+    if (old && old.deal !== snapshot.deal) $('review').close();
     const key = [
       'hx.order',
       snapshot.roomId,
@@ -325,13 +369,19 @@ export function tableController(send) {
       } catch {}
     }
     if (snapshot.paused || snapshot.phase === 'round_end') organizing = false;
+    // 别人出牌时保留预选。本人一旦打出其中任意一张，整次选择结束，包括甩败收回的牌。
+    const keep = old?.phase === 'trick' && snapshot.phase === 'trick' &&
+      old.roomId === snapshot.roomId && old.deal === snapshot.deal && old.me === snapshot.me;
     g = snapshot;
-    picked = [];
+    const played = new Set(cardsOnTable(g, g.me));
+    if (!keep || picked.some(id => played.has(id) || !g.myHand.some(c => c.id === id))) {
+      picked = [];
+    }
     hintIndex = 0;
     drawTable(g);
     controls();
     if (g.phase === 'round_end') $('result').querySelector('.replay').onclick = openReview;
-    if ($('review').open) tab = drawReview(g, tab);
+    if ($('review').open) tab = drawReview(g, tab, focusSeat);
     motion(old, g, origins, resume);
   }
   function clear() {
@@ -345,7 +395,7 @@ export function tableController(send) {
     moving = null;
     orderKey = null;
     custom = [];
-    $('revealLog').hidden = true;
+    focusSeat = undefined;
     picked = [];
     for (const id of ['gHand', 'gCenter', 'gButtons', 'mySeat', 'opponents', 'bottomBar', 'result'])
       $(id).replaceChildren();
@@ -357,6 +407,31 @@ export function tableController(send) {
     b.onclick = fn;
     $('gButtons').append(b);
   }
+  function revealActions(extra) {
+    const opts = g.revealOptions;
+    const prefix = extra ? 'extra' : 'reveal';
+    const verb = extra ? '补' : '亮';
+    const submit = (groups) => send('reveal', {
+      cardIds: groups.flatMap((opt) => opt.cardIds), deal: g.deal, extra,
+    });
+    for (const opt of opts) {
+      if (opt.groups) {
+        action(prefix + 'All', verb + '全部' + opt.groups.length + '组', () => submit([opt]), !extra);
+      } else {
+        const name = opt.level === 'san' ? '三番' : '五番';
+        action(prefix + opt.level, verb + name, () => submit([opt]), !extra);
+      }
+    }
+  }
+  function revealMessage() {
+    const groups = g.revealOptions[0]?.groups;
+    if (!groups) return '';
+    const counts = ['san', 'wu'].map((level) => {
+      const n = groups.filter((o) => o.level === level).length;
+      return n ? (level === 'san' ? '三番' : '五番') + ' × ' + n : '';
+    });
+    return counts.filter(Boolean).join(' · ');
+  }
   function controls() {
     const phase = g.phase,
       mine = !g.paused && (phase === 'reveal' ? !g.revealDone[g.me] : g.currentSeat === g.me);
@@ -365,6 +440,7 @@ export function tableController(send) {
     const bury = mine && phase === 'bury',
       take = mine && phase === 'tribute';
     const play = mine && phase === 'trick';
+    const preview = !mine && !g.paused && phase === 'trick';
     const max = bury ? 6 : take ? 1 : hints?.count || g.myHand.length;
     const leading = play && hints?.dimension === 'lead';
     const suit = (c) => (c.power >= 200 ? 'main' : c.suit);
@@ -376,7 +452,8 @@ export function tableController(send) {
     const shortcuts = play ? g.kongPlays : [];
     const options = plays.filter((p) => picked.every((id) => p.cardIds.includes(id)));
     function canPick(c) {
-      if (organizing) return true;
+      if (organizing || preview) return true;
+      if (g.paused) return false;
       if (picked.includes(c.id)) return true;
       if (bury) return c.points === 0 && picked.length < 6;
       if (take) return g.takeOptions.includes(c.id);
@@ -402,7 +479,7 @@ export function tableController(send) {
         return;
       }
       if (picked.includes(id)) picked = picked.filter((c) => c !== id);
-      else picked = max === 1 ? [id] : [...picked, id];
+      else picked = !preview && max === 1 ? [id] : [...picked, id];
       controls();
       const target = hand.querySelector('[data-card="' + CSS.escape(id) + '"]');
       target.focus({ preventScroll: true });
@@ -475,29 +552,28 @@ export function tableController(send) {
       $('gButtons').append(
         el('div', 'wait', '还有 ' + g.revealDone.filter((d) => !d).length + ' 人未提交'),
       );
+    } else if (preview) {
+      msg = '等待 ' + current.nickname + ' · 可提前选牌';
+      count.textContent = picked.length ? '预选 ' + picked.length + ' 张' : '';
+      action('clearPick', '清空', () => { picked = []; controls(); }, false, !picked.length);
+      action('confirmAction', '未轮到你', () => {}, true, true);
     } else if (!mine) {
       msg = current.connected
         ? `等待 ${current.nickname} ${phaseName(g)}`
         : `${current.nickname} 已离线，等待重连`;
       $('gButtons').append(el('div', 'wait', current.connected ? '轮到其他玩家' : '牌局等待中'));
     } else if (phase === 'reveal') {
-      msg = g.revealOptions.length ? '同时亮牌 · 请选择' : '没有可亮的三番或五番';
+      msg = revealMessage() || (g.revealOptions.length ? '同时亮牌 · 请选择' : '没有可亮的三番或五番');
       action(
         'skipReveal',
         '不亮，跳过',
         () => send('reveal', { cardIds: null, deal: g.deal }),
         !g.revealOptions.length,
       );
-      for (const opt of g.revealOptions)
-        action(
-          'reveal' + opt.level,
-          opt.level === 'san' ? '亮三番' : '亮五番',
-          () => send('reveal', { cardIds: opt.cardIds, deal: g.deal, extra: bury }),
-          true,
-        );
+      revealActions(false);
     } else {
       const valid = play ? !!chosen : picked.length === max;
-      if (bury) msg = g.revealOptions.length ? '已拿底 · 可先补亮' : '已拿底 · 选 6 张无分牌';
+      if (bury) msg = revealMessage() || (g.revealOptions.length ? '已拿底 · 可先补亮' : '已拿底 · 选 6 张无分牌');
       if (take) msg = '已自动进贡 · 选一张牌退贡';
       if (play)
         msg =
@@ -506,11 +582,24 @@ export function tableController(send) {
             : hints?.dimension === 'four_clear'
               ? '跟四清 · 分牌优先，无分可用整杠'
               : '请跟 ' + max + ' 张 · ' + kinds[hints?.dimension];
+      if (play && ['true_kong', 'fake_kong'].includes(hints?.dimension)) {
+        const first = hints.dimension === 'true_kong' ? '主' : '副';
+        const kong = shortcuts.find((x) => same(x.cardIds, picked));
+        msg = kong ? '已选' + kong.label + ' · 确认后出牌'
+          : chosen ? '垫 4 张 · ' + first + '牌优先'
+          : '可跟真杠或假杠 · 垫牌先' + first;
+      }
       if (play && chosen && hints?.dimension === 'lead')
         msg = chosen.dimension === 'throw'
           ? '甩牌失败将单出所选最小牌'
           : '已选' + kinds[chosen.dimension] + ' · 确认后出牌';
       if (leading && picked.length > 1 && !chosen) msg = '请选齐四张组成杠或四清';
+      if (play && picked.length && !chosen && !options.length) {
+        const reason = hints.dimension === 'true_kong' ? '垫牌先主'
+          : hints.dimension === 'fake_kong' ? '垫牌先副'
+          : hints.dimension === 'lead' ? '请选择同门或整杠' : '请跟 ' + max + ' 张';
+        msg = '请调整预选 · ' + reason;
+      }
       count.textContent = `已选 ${picked.length}${play && !hints?.count ? '' : ' / ' + max}`;
       action(
         'clearPick',
@@ -522,12 +611,7 @@ export function tableController(send) {
         false,
         !picked.length,
       );
-      if (bury && g.revealOptions.length) {
-        for (const opt of g.revealOptions)
-          action('extra' + opt.level, opt.level === 'san' ? '补三番' : '补五番', () =>
-            send('reveal', { cardIds: opt.cardIds, deal: g.deal, extra: bury }),
-          );
-      }
+      if (bury && g.revealOptions.length) revealActions(true);
       if (play && plays.length) {
         const list = [
           ...shortcuts,
@@ -558,7 +642,7 @@ export function tableController(send) {
         !valid,
       );
     }
-    if (!g.paused && phase === 'trick' && g.trick?.throwFailed && g.trick.plays.length === 1) {
+    if (!picked.length && !g.paused && phase === 'trick' && g.trick?.throwFailed && g.trick.plays.length === 1) {
       const c = g.trick.plays[0].cards[0];
       msg = '甩牌失败 · 单出 ' + (symbols[c.suit] || '') + rank(c) + (mine ? ' · 跟 1 张' : '');
     }

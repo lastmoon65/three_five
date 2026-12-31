@@ -8,7 +8,7 @@ import { WebSocketServer } from 'ws';
 import { loadConfig } from './config.mjs';
 import { fillPracticeTable } from './practice.mjs';
 import { Game6 } from './game/game6.mjs';
-import { Game } from './game/game.mjs';
+import { Game, describeKong, playCall } from './game/game.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -17,9 +17,20 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
 };
+
+// 只标注公开亮牌的剩余实体，不公开交换后的持有者。四人要等收墩才移牌。
+export function revealProgress({ reveals, hands, trick }) {
+  if (!reveals.length) return [];
+  const remaining = new Set(hands.flat().map(c => c.id));
+  for (const play of trick?.plays ?? []) {
+    for (const id of play.cardIds) remaining.delete(id);
+  }
+  return reveals.map(r => ({ ...r, remainingIds: r.cardIds.filter(id => remaining.has(id)) }));
+}
 
 export async function startNetServer(options = {}) {
   const { port = 8090, staticRoot, heartbeatMs = 30000, rng } = options;
@@ -54,7 +65,7 @@ export async function startNetServer(options = {}) {
       }
       if (path === '/') path = '/index.html';
       const file = normalize(join(root, path.slice(1)));
-      if (!/^\/[a-zA-Z0-9._-]+\.(?:html|js|css|svg|png|ico)$/.test(path)) {
+      if (path !== '/calls.mp3' && !/^\/[a-zA-Z0-9._-]+\.(?:html|js|css|svg|png|ico)$/.test(path)) {
         res.writeHead(403);
         res.end('Forbidden');
         return;
@@ -181,7 +192,7 @@ export async function startNetServer(options = {}) {
   function dealKey(g) {
     return g.roundNo + '.' + (g.redealCount || 0);
   }
-  function buildGameState(room, seatIdx, seq, s) {
+  function buildGameState(room, seatIdx, seq, s, reveals) {
     const g = room.game;
     if (!g) return null;
     // Legacy clients may still use the first unanswered seat as a hint.
@@ -192,8 +203,15 @@ export async function startNetServer(options = {}) {
       power: g.powerOf(c),
       fan: g.isRevealed(c) ? (c.rank === '3' ? 'san' : 'wu') : null,
     });
-    const publicTrick = (t) =>
-      t && { ...t, plays: t.plays.map((p) => ({ ...p, cards: p.cards.map(publicCard) })) };
+    const publicTrick = (t) => t && ({
+      ...t,
+      plays: t.plays.map((p, i) => {
+        const play = { ...p, cards: p.cards.map(publicCard) };
+        if (['true_kong', 'fake_kong', 'four_clear'].includes(t.dimension))
+          play.kong = describeKong(g, p.cards, i === 0);
+        return play;
+      }),
+    });
     let takeOptions = [];
     if (
       s.phase === 'tribute' &&
@@ -219,26 +237,16 @@ export async function startNetServer(options = {}) {
     if (s.phase === 'trick' && s.currentSeat === seatIdx) {
       legalPlays = g.legalPlays({ includeThrows: false });
       playHints = g.playHints(legalPlays);
-      const seen = new Set();
-      for (const p of legalPlays) {
-        const cards = p.cardIds.map((id) => g.cardById(id));
-        if (g.hasTributed(cards) || (room.mode === 'p6' && !g.comboDimension(cards))) continue;
-        const isKong =
-          cards.length === 4 &&
-          (cards.every((c) => c.rank === cards[0].rank) ||
-            (playHints.dimension === 'lead' && p.dimension === 'fake_kong') ||
-            (p.dimension === 'four_clear' && g.comboDimension?.(cards) === 'fake_kong'));
-        if (!isKong) continue;
-        const key = p.cardIds.slice().sort().join(',');
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const label =
-          cards.length === 4 && cards.every((c) => c.rank === cards[0].rank)
-            ? p.dimension === 'four_clear' && playHints.dimension === 'lead'
-              ? '四清'
-              : '真杠' + cards[0].rank
-            : '假杠';
-        kongPlays.push({ cardIds: p.cardIds.slice(), dimension: p.dimension, label });
+      if (['lead', 'true_kong', 'fake_kong', 'four_clear'].includes(playHints.dimension)) {
+        for (const p of legalPlays) {
+          if (p.cardIds.length !== 4) continue;
+          const cards = p.cardIds.map((id) => g.cardById(id));
+          const kind = describeKong(g, cards, playHints.dimension === 'lead');
+          if (!kind) continue;
+          const label = kind.dimension === 'four_clear' ? '四清'
+            : (kind.dimension === 'true_kong' ? '真杠' : '假杠') + kind.rank;
+          kongPlays.push({ cardIds: p.cardIds.slice(), dimension: kind.dimension, label });
+        }
       }
     }
     let message;
@@ -287,7 +295,7 @@ export async function startNetServer(options = {}) {
       paused: !!offline,
       lastTrick: publicTrick(s.lastTrick || room.lastTrick || null),
       handAlreadyUpdated: room.mode === 'p6',
-      reveals: g.reveals.map((r) => ({ ...r, cards: r.cardIds.map((id) => publicCard(g.cardById(id))) })),
+      reveals: reveals.map((r) => ({ ...r, cards: r.cardIds.map((id) => publicCard(g.cardById(id))) })),
       deal: dealKey(g),
       revealDone: g.revealDone.slice(),
       tributeOutcome: g.tributeOutcome,
@@ -324,9 +332,11 @@ export async function startNetServer(options = {}) {
       message,
     };
   }
-  function broadcastGameState(room) {
+  function broadcastGameState(room, played = false) {
     const seq = ++room.seq;
     const snapshot = room.game.state();
+    const reveals = revealProgress(snapshot);
+    const cue = played ? playCall(room.game, snapshot.trick?.plays.length ? snapshot.trick : snapshot.lastTrick) : null;
     if (snapshot.phase === 'reveal') {
       room.lastTrick = null;
       if (room.deal !== dealKey(room.game)) {
@@ -339,7 +349,8 @@ export async function startNetServer(options = {}) {
       if (!seat) return;
       const s = sessions.get(seat.username);
       if (s && s.ws) {
-        const gs = buildGameState(room, seat.seatId, seq, snapshot);
+        const gs = buildGameState(room, seat.seatId, seq, snapshot, reveals);
+        if (gs && cue) gs.playCall = cue;
         if (gs) send(s.ws, { type: 'game_state', data: gs });
       }
     });
@@ -767,7 +778,7 @@ export async function startNetServer(options = {}) {
           );
           return;
         }
-        broadcastGameState(room);
+        broadcastGameState(room, true);
         return;
       }
       if (msg.type === 'next_round') {

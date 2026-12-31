@@ -247,21 +247,28 @@ test('庄家埋底补亮有效且不回溯已完成的进贡', () => {
   const g = craft(10);
   setDealer(g, 0);
   g.tributePlan = 'single';
-  fillHand(g, 0, ['joker_big_0', 'club_3_0', 'club_4_0', 'club_6_0', 'club_7_0', 'club_8_0', 'club_9_0', 'spade_3_0', 'spade_4_0', 'spade_6_0', 'spade_7_0', 'spade_8_0', 'diamond_3_1', 'diamond_4_0', 'diamond_6_0', 'diamond_7_0', 'diamond_8_0']);
-  fillHand(g, 1, ['heart_A_0', 'club_A_0', 'spade_A_0', 'diamond_A_0', 'joker_small_0', 'club_2_0', 'spade_2_0', 'heart_2_0', 'club_J_0', 'spade_J_0', 'heart_J_0', 'diamond_J_0', 'club_9_1', 'spade_9_0', 'diamond_9_0', 'heart_9_0', 'heart_8_1']);
+  g.previousDealerIndex = 1;
+  const deck = [...g.cardMap.values()];
+  const take = id => deck.splice(deck.findIndex(c => c.id === id), 1)[0];
+  const fill = n => deck.filter(c => !['3','5'].includes(c.rank)).slice(0,n).map(c => take(c.id));
+  g.hands[0] = ['club_5_0', 'spade_5_0', 'heart_3_0', 'club_3_0', 'diamond_3_1'].map(take).concat(fill(12));
+  g.bottom = [take('heart_5_0'), ...fill(5)];
+  for (let i = 1; i < 6; i++) g.hands[i] = deck.splice(0, 17);
+  assert.equal(new Set([...g.hands.flat(),...g.bottom].map(c => c.id)).size, 108);
   allRevealSkip(g);
   assert.equal(g.phase, 'tribute');
   g.tributeGive();
   const given = g.lastGive.cardId;
-  g.tributeTake(g.legalTributeTakes(1)[0].id);
+  g.tributeTake(g.legalTributeTakes(2)[0].id);
   assert.equal(g.phase, 'bury');
+  assert.equal(g.hands[0].length, 23);
   assert.equal(g.lastGive.cardId, given);
-  // 底牌已入手，补一套三反
-  const handIds = new Set(g.handIds(0));
-  // 放入三张 5 再补亮
-  const extra5 = ['club_5_0', 'spade_5_0', 'heart_5_0'].filter((id) => !handIds.has(id));
-  g.hands[0] = g.hands[0].concat(extra5.map((id) => g.cardById(id)));
-  g.buryReveal(['club_5_0', 'spade_5_0', 'heart_5_0']);
+  const [offer] = g.legalReveals(0);
+  assert.deepEqual(offer.groups.map(o => o.level), ['wu', 'san']);
+  assert.throws(() => g.buryReveal(offer.groups[0].cardIds), /REVEAL_ALL_GROUPS/);
+  assert.equal(g.reveals.length, 0);
+  g.buryReveal(offer.cardIds);
+  assert.equal(g.reveals.length, 2);
   assert.equal(g.phase, 'bury');
   assert.equal(g.lastGive.cardId, given);
   assert.equal(g.tributePlan, 'single'); // 不回溯进贡结果
@@ -330,7 +337,7 @@ test('真杠点数序 2 最小；单牌 2 仍为大常主', () => {
   g.play(twos);
   assert.equal(g.trick.dimension, 'true_kong');
   g.play(threes);
-  // 其余四家垫任意 4 张。结算后当前墩会被清空并换新对象，必须在本墩结束后停下。
+  // 其余四家依首家杠型选合法的 4 张。结算后当前墩会被清空并换新对象，必须在本墩结束后停下。
   const pendingKong = g.trick;
   while (g.trick === pendingKong && g.trick.plays.length < 6 && g.phase === 'trick') {
     g.play(g.legalPlays()[0].cardIds);

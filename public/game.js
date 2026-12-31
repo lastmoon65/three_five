@@ -154,8 +154,8 @@ function playReason(id) {
   const dim = snap && snap.trick ? snap.trick.dimension : null;
   if (dim === 'single') return '有同花色必须跟（无同花色可毙或垫）';
   if (dim === 'throw') return '跟牌张数/花色不符';
-  if (dim === 'fake_kong') return '需出 4 张副牌（无副牌才可贴主牌）';
-  if (dim === 'true_kong') return '需出 4 张（可垫任意 4 张）';
+  if (dim === 'fake_kong') return '跟真杠或假杠，普通垫牌先副后主';
+  if (dim === 'true_kong') return '跟真杠或假杠，普通垫牌先主后副';
   if (dim === 'four_clear') return '跟四张，分牌优先';
   return '当前不可出这张牌';
 }
@@ -272,46 +272,19 @@ function toggleSelect(id, maxSel) {
   renderHand();
   renderActionBar();
 }
-const RANK_VALUE = eng.TRUE_KONG_RANK_VALUE;
-
-// 智能提醒：当前可出的杠/四清组合（含响应时能压过对手的杠）
-function sameRankByIds(ids) {
-  if (!ids || ids.length < 2) return false;
-  const r = cardIndex.get(String(ids[0])) && cardIndex.get(String(ids[0])).rank;
-  return ids.every((id) => cardIndex.get(String(id)) && cardIndex.get(String(id)).rank === r);
-}
-function rankVal(id) { const c = cardIndex.get(String(id)); return c ? (RANK_VALUE[c.rank] || 0) : 0; }
-
+// 与联网牌桌共用整杠判定，普通垫牌不能标记为杠。
 function kongSuggestions() {
-  const out = [];
-  if (phase() !== 'trick' || !snap || !snap.trick) return out;
+  if (phase() !== 'trick' || !snap?.trick) return [];
   const t = snap.trick;
-  const plays = safe(() => engine.legalPlays({ includeThrows: false }), []);
-  if (t.plays.length === 0 || t.plays.length === 4) {
-    for (const p of plays) {
-      if (p.dimension === 'four_clear') out.push({ cardIds: p.cardIds, dimension: p.dimension, label: '🔥 四清（各跟四张，分牌优先）' });
-      else if (p.dimension === 'true_kong' && p.cardIds.length === 4 && sameRankByIds(p.cardIds)) {
-        const c = cardIndex.get(String(p.cardIds[0]));
-        out.push({ cardIds: p.cardIds, dimension: p.dimension, label: '🔥 真杠 ' + (c ? c.rank : '') });
-      } else if (p.dimension === 'fake_kong') {
-        out.push({ cardIds: p.cardIds, dimension: p.dimension, label: '🔥 假杠' });
-      }
-    }
-    return out;
-  }
-  const dim = t.dimension;
-  if (dim === 'fake_kong' || dim === 'true_kong') {
-    const kongs = plays.filter((p) => p.cardIds.length === 4 && sameRankByIds(p.cardIds));
-    if (!kongs.length) return out;
-    const leaderRank = t.plays[0].cardIds.length ? rankVal(t.plays[0].cardIds[0]) : 0;
-    kongs.sort((a, b) => rankVal(a.cardIds[0]) - rankVal(b.cardIds[0]));
-    const best = kongs[kongs.length - 1];
-    if (dim === 'fake_kong') {
-      out.push({ cardIds: best.cardIds, dimension: 'true_kong', label: '🔥 真杠压假杠！' });
-    } else if (rankVal(best.cardIds[0]) > leaderRank) {
-      const c = cardIndex.get(String(best.cardIds[0]));
-      out.push({ cardIds: best.cardIds, dimension: 'true_kong', label: '🔥 更大真杠（' + (c ? c.rank : '') + '）压过！' });
-    }
+  const leading = t.plays.length === 0 || t.plays.length === 4;
+  if (!leading && !['true_kong', 'fake_kong', 'four_clear'].includes(t.dimension)) return [];
+  const out = [];
+  for (const p of engine.legalPlays({ includeThrows: false })) {
+    if (p.cardIds.length !== 4) continue;
+    const kind = eng.describeKong(engine, p.cardIds.map((id) => engine.cardById(id)), leading);
+    if (!kind) continue;
+    const label = kind.dimension === 'four_clear' ? '四清' : DIM_LABEL[kind.dimension] + ' ' + kind.rank;
+    out.push({ cardIds: p.cardIds, dimension: kind.dimension, label });
   }
   return out;
 }
@@ -444,6 +417,7 @@ function renderActionBar() {
       hint.textContent = msg + ' · 本墩已结束';
     } else {
       if (snap.trick.throwFailed && snap.trick.plays.length === 1) msg += ' · 甩牌失败，已单出最小牌';
+      if (['true_kong', 'fake_kong'].includes(hints.dimension)) msg += ' · ' + playReason();
       if (hints.count) msg += ` · 选 ${hints.count} 张`;
       if (selected.length > 0) msg += `（已选 ${selected.length} 张）`;
       hint.textContent = msg;

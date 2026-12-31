@@ -1,3 +1,4 @@
+import { announce, setVoice, stopVoice } from './voices.js';
 import { avatar, el, tableController } from './table.js';
 
 const $ = (id) => document.getElementById(id);
@@ -85,6 +86,7 @@ function resetTable() {
   room = null;
   dealKey = null;
   seq = 0;
+  stopVoice();
   table.clear();
   $('joinRoomInput').value = '';
   $('joinPanel').hidden = true;
@@ -195,6 +197,7 @@ function handle({ type, data: d = {} }) {
     );
   } else if (type === 'room_updated') {
     room = d;
+    if (room.phase !== 'waiting') $('swapSheet').close();
     setMode(d.mode);
     if (!mySeat()) {
       busy(null);
@@ -217,6 +220,7 @@ function handle({ type, data: d = {} }) {
     if (!waitingForReveal) busy(null);
     screen('game');
     table.render(d, resume);
+    if (!resume && !d.paused && d.playCall) announce(d.playCall);
   } else if (type === 'room_left' || type === 'room_dissolved') {
     busy(null);
     hall();
@@ -295,6 +299,7 @@ $('joinPanel').onsubmit = (e) => {
 $('readyBtn').onclick = () => send('ready', { ready: !mySeat().ready });
 $('startGameBtn').onclick = () => send('start_game');
 $('swapBtn').onclick = () => {
+  if (room?.phase !== 'waiting') return;
   if (room.mode !== 'p6') return send('swap_seats', { a: 2, b: 3 });
   for (const id of ['swapA', 'swapB']) {
     $(id).replaceChildren(
@@ -316,6 +321,7 @@ $('swapA').onchange = $('swapB').onchange = updateSwap;
 $('cancelSwap').onclick = () => $('swapSheet').close();
 $('confirmSwap').onclick = () => {
   $('swapSheet').close();
+  if (room?.phase !== 'waiting') return;
   send('swap_seats', { a: Number($('swapA').value), b: Number($('swapB').value) });
 };
 $('copyRoomBtn').onclick = async () => {
@@ -357,6 +363,12 @@ $('layout').onchange = () => {
     history.replaceState(null, '', url);
   }
   applyLayout();
+};
+$('voice').value = store.get('hx_voice') === 'off' ? 'off' : 'on';
+setVoice($('voice').value === 'on');
+$('voice').onchange = () => {
+  store.set('hx_voice', $('voice').value);
+  setVoice($('voice').value === 'on');
 };
 $('motion').value = store.get('hx_motion') || 'auto';
 function applyMotion() {

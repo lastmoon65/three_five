@@ -163,7 +163,10 @@ test('六人单贡被免后，拿底不足六张无分牌须恢复原进贡档�
  g.bottom=[points.shift(),...rest.filter(c=>c.rank!=='3').slice(0,5)];
  const deck=[...rest,...points].filter(c=>!g.bottom.includes(c)).sort((a,b)=>Number(b.rank==='3')-Number(a.rank==='3'));
  for(let i=1;i<6;i++)g.hands[i]=deck.splice(0,17);
- g.reveal(1,g.legalReveals(1).find(o=>o.level==='san').cardIds);
+ const [offer]=g.legalReveals(1);
+ assert.equal(offer.groups.filter(o=>o.level==='san').length,2);
+ g.reveal(1,offer.cardIds);
+ assert.equal(g.reveals.filter(r=>r.level==='san').length,2);
  for(const i of [0,2,3,4,5])g.reveal(i,null);
  assert.deepEqual([g.phase,g.roundNo,g.dealerIndex,g.previousDealerIndex,g.redealCount,g.tributePlan],['reveal',2,0,1,1,'single']);
  assert.equal(g.rebellionLevel,0);

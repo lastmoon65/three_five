@@ -649,6 +649,42 @@ html[data-layout='stack'] body[data-view='game']::before {
   box-shadow: 0 0 0 1px #efdaff;
   white-space: nowrap;
 }
+/* 桌面和回看把番标单独排一行，避免覆盖点数。手牌仍使用牌角标记。 */
+.pip.fan-card .fan-mark {
+  position: static;
+  order: -1;
+  width: 100%;
+  padding: 0;
+  text-align: center;
+  letter-spacing: -0.04em;
+  box-shadow: none;
+  border-radius: 4px 4px 0 0;
+}
+/* 矮牌在番标下并排显示数字和花色，保留可读的字号。 */
+@container (height < 60px) {
+  .played .pip.fan-card {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: 12px 1fr;
+  }
+  .played .pip.fan-card .fan-mark {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .played .pip.fan-card b {
+    justify-self: end;
+    font-size: min(1em, calc(80cqw / var(--group)));
+  }
+  .played .pip.fan-card span {
+    justify-self: start;
+    font-size: min(1em, calc(65cqw / var(--group)));
+  }
+}
+@media (max-width: 355px) {
+  .read-cards .pip.fan-card .fan-mark {
+    line-height: 10px;
+  }
+}
 .playing-card .fan-mark,
 #lens .fan-mark {
   top: auto;
